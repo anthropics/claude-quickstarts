@@ -14,6 +14,7 @@ class _BashSession:
     command: str = "/bin/bash"
     _output_delay: float = 0.2  # seconds
     _timeout: float = 120.0  # seconds
+    _stop_timeout: float = 5.0  # seconds
     _sentinel: str = "<<exit>>"
 
     def __init__(self):
@@ -36,13 +37,18 @@ class _BashSession:
 
         self._started = True
 
-    def stop(self):
-        """Terminate the bash shell."""
+    async def stop(self):
+        """Terminate the bash shell and wait until the process has exited."""
         if not self._started:
             raise ToolError("Session has not started.")
         if self._process.returncode is not None:
             return
         self._process.terminate()
+        try:
+            await asyncio.wait_for(self._process.wait(), self._stop_timeout)
+        except asyncio.TimeoutError:
+            self._process.kill()
+            await self._process.wait()
 
     async def run(self, command: str):
         """Execute a command in the bash shell."""
@@ -127,7 +133,7 @@ class BashTool20250124(BaseAnthropicTool):
     ):
         if restart:
             if self._session:
-                self._session.stop()
+                await self._session.stop()
             self._session = _BashSession()
             await self._session.start()
 

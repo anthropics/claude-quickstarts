@@ -19,6 +19,28 @@ async def test_bash_tool_restart(bash_tool):
 
 
 @pytest.mark.asyncio
+async def test_bash_session_stop_waits_for_exit(bash_tool):
+    await bash_tool(command="echo started")
+    session = bash_tool._session
+
+    await session.stop()
+
+    # stop() must not return until the shell process has actually exited.
+    assert session._process.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_bash_session_stop_kills_shell_that_ignores_terminate(bash_tool):
+    await bash_tool(command="trap '' TERM; echo ready")
+    session = bash_tool._session
+    session._stop_timeout = 0.2
+
+    await session.stop()
+
+    assert session._process.returncode is not None
+
+
+@pytest.mark.asyncio
 async def test_bash_tool_run_command(bash_tool):
     result = await bash_tool(command="echo 'Hello, World!'")
     assert result.output.strip() == "Hello, World!"
