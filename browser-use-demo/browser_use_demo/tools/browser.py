@@ -399,9 +399,13 @@ class BrowserTool(BaseAnthropicTool):
         if self._page is None:
             raise ToolError("Browser not initialized")
 
+        # Local files would flow back into the model's context
+        if url.lower().startswith("file://"):
+            raise ToolError("file:// URLs are not allowed")
+
         try:
             # Add protocol if missing
-            if not url.startswith(("http://", "https://", "file://", "about:")):
+            if not url.startswith(("http://", "https://", "about:")):
                 url = f"https://{url}"
 
             await self._page.goto(url, wait_until="domcontentloaded")
