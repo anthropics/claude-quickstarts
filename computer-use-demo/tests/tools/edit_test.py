@@ -106,72 +106,86 @@ async def test_create_command(edit_tool):
 
 
 @pytest.mark.asyncio
-async def test_str_replace_command(edit_tool):
-    # Test replacing a unique string in a file
-    with (
-        patch("pathlib.Path.exists", return_value=True),
-        patch("pathlib.Path.is_dir", return_value=False),
-        patch("pathlib.Path.read_text") as mock_read_text,
-        patch("pathlib.Path.write_text") as mock_write_text,
-    ):
-        mock_read_text.return_value = "Original content"
-        result = await edit_tool(
-            command="str_replace",
-            path="/test/file.txt",
-            old_str="Original",
-            new_str="New",
-        )
-        assert isinstance(result, CLIResult)
-        assert result.output
-        assert "has been edited" in result.output
-        mock_write_text.assert_called_once_with("New content")
+async def test_str_replace_command(edit_tool: EditTool20250728, tmp_path: Path) -> None:
+    path = tmp_path / "example.txt"
+    path.write_text("Original content")
 
-    # Test attempting to replace a non-existent string
-    with (
-        patch("pathlib.Path.exists", return_value=True),
-        patch("pathlib.Path.is_dir", return_value=False),
-        patch("pathlib.Path.read_text") as mock_read_text,
-    ):
-        mock_read_text.return_value = "Original content"
-        with pytest.raises(ToolError, match="did not appear verbatim"):
-            await edit_tool(
-                command="str_replace",
-                path="/test/file.txt",
-                old_str="Nonexistent",
-                new_str="New",
-            )
+    result = await edit_tool(
+        command="str_replace",
+        path=str(path),
+        old_str="Original",
+        new_str="New",
+    )
+    assert isinstance(result, CLIResult)
+    assert result.output
+    assert "has been edited" in result.output
+    assert path.read_text() == "New content"
+    assert edit_tool._file_history[path] == ["Original content"]
 
-    # Test attempting to replace a string that appears multiple times
-    with (
-        patch("pathlib.Path.exists", return_value=True),
-        patch("pathlib.Path.is_dir", return_value=False),
-        patch("pathlib.Path.read_text") as mock_read_text,
-    ):
-        mock_read_text.return_value = "Test test test"
-        with pytest.raises(ToolError, match="Multiple occurrences"):
-            await edit_tool(
-                command="str_replace",
-                path="/test/file.txt",
-                old_str="test",
-                new_str="example",
-            )
-
-    edit_tool._file_history.clear()
-    # Verify that the file history is updated after replacement
-    with (
-        patch("pathlib.Path.exists", return_value=True),
-        patch("pathlib.Path.is_dir", return_value=False),
-        patch("pathlib.Path.read_text") as mock_read_text,
-        patch("pathlib.Path.write_text"),
-    ):
-        mock_read_text.return_value = "Original content"
+    with pytest.raises(ToolError, match="did not appear verbatim"):
         await edit_tool(
             command="str_replace",
-            path="/test/file.txt",
-            old_str="Original",
+            path=str(path),
+            old_str="Nonexistent",
             new_str="New",
         )
-        assert edit_tool._file_history[Path("/test/file.txt")] == ["Original content"]
+    assert path.read_text() == "New content"
+
+    path.write_text("Test test test")
+    with pytest.raises(ToolError, match="Multiple occurrences"):
+        await edit_tool(
+            command="str_replace",
+            path=str(path),
+            old_str="test",
+            new_str="example",
+        )
+    assert path.read_text() == "Test test test"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("original", "old_str", "new_str", "expected"),
+    [
+        (
+            b"alpha\r\nbeta\r\ngamma\r\n",
+            "beta",
+            "BETA",
+            b"alpha\r\nBETA\r\ngamma\r\n",
+        ),
+        (
+            b"start\r\nalpha\r\nbeta\r\nend\r\n",
+            "alpha\nbeta",
+            "ALPHA\nBETA",
+            b"start\r\nALPHA\r\nBETA\r\nend\r\n",
+        ),
+        (
+            b"start\r\nalpha\nbeta\r\nend\n",
+            "alpha\nbeta",
+            "updated",
+            b"start\r\nupdated\r\nend\n",
+        ),
+    ],
+    ids=("crlf", "multiline-crlf", "mixed"),
+)
+async def test_str_replace_preserves_line_endings(
+    edit_tool: EditTool20250728,
+    tmp_path: Path,
+    original: bytes,
+    old_str: str,
+    new_str: str,
+    expected: bytes,
+) -> None:
+    path = tmp_path / "example.txt"
+    path.write_bytes(original)
+
+    await edit_tool(
+        command="str_replace",
+        path=str(path),
+        old_str=old_str,
+        new_str=new_str,
+    )
+
+    assert path.read_bytes() == expected
 
 
 @pytest.mark.asyncio
@@ -185,7 +199,9 @@ async def test_insert_command(edit_tool):
     ):
         mock_read_text.return_value = "Line 1\nLine 2\nLine 3"
         result = await edit_tool(
-            command="insert", path="/test/file.txt", insert_line=2,
+            command="insert",
+            path="/test/file.txt",
+            insert_line=2,
             insert_text="New Line",
         )
         assert isinstance(result, CLIResult)
@@ -256,7 +272,9 @@ async def test_insert_command(edit_tool):
     ):
         mock_read_text.return_value = "Original content"
         await edit_tool(
-            command="insert", path="/test/file.txt", insert_line=1,
+            command="insert",
+            path="/test/file.txt",
+            insert_line=1,
             insert_text="New Line",
         )
         assert edit_tool._file_history[Path("/test/file.txt")] == ["Original content"]
