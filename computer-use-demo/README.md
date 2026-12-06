@@ -47,7 +47,7 @@ The most recent shape, `computer_toolset_20260801`, declares the computer tool a
 > You can find your API key in the [Claude Console](https://console.anthropic.com/).
 
 ```bash
-export ANTHROPIC_API_KEY=%your_api_key%
+export ANTHROPIC_API_KEY=your_api_key
 docker run \
     -e ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
     -v $HOME/.anthropic:/home/computeruse/.anthropic \
@@ -55,6 +55,34 @@ docker run \
     -p 8501:8501 \
     -p 6080:6080 \
     -p 8080:8080 \
+    -it ghcr.io/anthropics/anthropic-quickstarts:computer-use-demo-latest
+```
+
+#### Windows Command Prompt
+
+```bat
+set "ANTHROPIC_API_KEY=your_api_key"
+docker run ^
+    -e ANTHROPIC_API_KEY=%ANTHROPIC_API_KEY% ^
+    -v "%USERPROFILE%\.anthropic:/home/computeruse/.anthropic" ^
+    -p 5900:5900 ^
+    -p 8501:8501 ^
+    -p 6080:6080 ^
+    -p 8080:8080 ^
+    -it ghcr.io/anthropics/anthropic-quickstarts:computer-use-demo-latest
+```
+
+#### Windows PowerShell
+
+```powershell
+$env:ANTHROPIC_API_KEY = "your_api_key"
+docker run `
+    -e ANTHROPIC_API_KEY=$env:ANTHROPIC_API_KEY `
+    -v "${env:USERPROFILE}\.anthropic:/home/computeruse/.anthropic" `
+    -p 5900:5900 `
+    -p 8501:8501 `
+    -p 6080:6080 `
+    -p 8080:8080 `
     -it ghcr.io/anthropics/anthropic-quickstarts:computer-use-demo-latest
 ```
 
