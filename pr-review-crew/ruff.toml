@@ -1,0 +1,23 @@
+# ruff for this app, on its own: line length 100, Python 3.11, and this folder's modules first-party.
+# ruff format covers the files written in its style; the others are left out of it. force-exclude keeps
+# them out when a hook names them one by one.
+line-length = 100
+target-version = "py311"
+force-exclude = true
+extend-exclude = ["tinyshop", "tinyshop/**"]  # the sample shop the agents review: kept as the demo has it
+
+[format]
+quote-style = "double"
+indent-style = "space"
+exclude = ["repo.py", "sandbox.py", "report.py", "managed_tools.py", "tables.py", "ci/**"]
+
+[lint]
+select = ["E", "F", "I", "W", "UP", "S", "B"]
+ignore = [
+    "E501", # line too long
+    "S101", # assert (the tests use it)
+]
+
+[lint.isort]
+combine-as-imports = true
+known-first-party = ["checks", "demo", "earlier", "land", "managed", "managed_tools", "pipeline", "repo", "report", "sandbox", "solo", "tables", "triage"]
