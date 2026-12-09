@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -13,6 +14,7 @@ Command = Literal[
     "insert",
 ]
 SNIPPET_LINES: int = 4
+_LINE_ENDING = re.compile(r"\r\n|\r(?!\n)|(?<!\r)\n")
 
 
 class EditTool20250728(BaseAnthropicTool):
@@ -157,21 +159,25 @@ class EditTool20250728(BaseAnthropicTool):
             output=self._make_output(file_content, str(path), init_line=init_line)
         )
 
-    def str_replace(self, path: Path, old_str: str, new_str: str | None):
+    def str_replace(self, path: Path, old_str: str, new_str: str | None) -> CLIResult:
         """Implement the str_replace command, which replaces old_str with new_str in the file content"""
         # Read the file content
-        file_content = self.read_file(path).expandtabs()
+        file_content = self.read_file(path, preserve_newlines=True).expandtabs()
         old_str = old_str.expandtabs()
         new_str = new_str.expandtabs() if new_str is not None else ""
 
-        # Check if old_str is unique in the file
-        occurrences = file_content.count(old_str)
-        if occurrences == 0:
+        # Match the logical lines from the model against the file's actual separators.
+        pattern = f"(?:{_LINE_ENDING.pattern})".join(
+            re.escape(line) for line in _LINE_ENDING.split(old_str)
+        )
+        matches = re.finditer(pattern, file_content)
+        match = next(matches, None)
+        if match is None:
             raise ToolError(
                 f"No replacement was performed, old_str `{old_str}` did not appear verbatim in {path}."
             )
-        elif occurrences > 1:
-            file_content_lines = file_content.split("\n")
+        if next(matches, None) is not None:
+            file_content_lines = _LINE_ENDING.split(file_content)
             lines = [
                 idx + 1
                 for idx, line in enumerate(file_content_lines)
@@ -181,20 +187,27 @@ class EditTool20250728(BaseAnthropicTool):
                 f"No replacement was performed. Multiple occurrences of old_str `{old_str}` in lines {lines}. Please ensure it is unique"
             )
 
-        # Replace old_str with new_str
-        new_file_content = file_content.replace(old_str, new_str)
+        line_ending = _LINE_ENDING.search(match.group()) or _LINE_ENDING.search(
+            file_content
+        )
+        if line_ending is not None:
+            new_str = _LINE_ENDING.sub(line_ending.group(), new_str)
+        prefix = file_content[: match.start()]
+        new_file_content = prefix + new_str + file_content[match.end() :]
 
         # Write the new content to the file
-        self.write_file(path, new_file_content)
+        self.write_file(path, new_file_content, preserve_newlines=True)
 
         # Save the content to history
         self._file_history[path].append(file_content)
 
         # Create a snippet of the edited section
-        replacement_line = file_content.split(old_str)[0].count("\n")
+        replacement_line = len(_LINE_ENDING.findall(prefix))
         start_line = max(0, replacement_line - SNIPPET_LINES)
-        end_line = replacement_line + SNIPPET_LINES + new_str.count("\n")
-        snippet = "\n".join(new_file_content.split("\n")[start_line : end_line + 1])
+        end_line = replacement_line + SNIPPET_LINES + len(_LINE_ENDING.findall(new_str))
+        snippet = "\n".join(
+            _LINE_ENDING.split(new_file_content)[start_line : end_line + 1]
+        )
 
         # Prepare the success message
         success_msg = f"The file {path} has been edited. "
@@ -244,17 +257,25 @@ class EditTool20250728(BaseAnthropicTool):
         success_msg += "Review the changes and make sure they are as expected (correct indentation, no duplicate lines, etc). Edit the file again if necessary."
         return CLIResult(output=success_msg)
 
-    def read_file(self, path: Path):
+    def read_file(self, path: Path, *, preserve_newlines: bool = False) -> str:
         """Read the content of a file from a given path; raise a ToolError if an error occurs."""
         try:
+            if preserve_newlines:
+                with path.open(newline="") as source:
+                    return source.read()
             return path.read_text()
         except Exception as e:
             raise ToolError(f"Ran into {e} while trying to read {path}") from None
 
-    def write_file(self, path: Path, file: str):
+    def write_file(
+        self, path: Path, file: str, *, preserve_newlines: bool = False
+    ) -> None:
         """Write the content of a file to a given path; raise a ToolError if an error occurs."""
         try:
-            path.write_text(file)
+            if preserve_newlines:
+                path.write_text(file, newline="")
+            else:
+                path.write_text(file)
         except Exception as e:
             raise ToolError(f"Ran into {e} while trying to write to {path}") from None
 
