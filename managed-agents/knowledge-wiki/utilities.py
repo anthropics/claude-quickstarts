@@ -2124,29 +2124,93 @@ def normalize_any(path, client=None, model=None):
 # --- Batching (Step 1) ---
 
 
+def _split_on_boundary(body: str, limit: int) -> list[str]:
+    """Split *body* into chunks of at most *limit* chars, preferring paragraph/line/word boundaries."""
+    if not body:
+        return [""]
+    pieces: list[str] = []
+    start = 0
+    total = len(body)
+    min_advance = max(1, limit // 2)
+    while start < total:
+        end = start + limit
+        if end >= total:
+            pieces.append(body[start:])
+            break
+        split_at = -1
+        for sep in ("\n\n", "\n", " ", "\t"):
+            pos = body.rfind(sep, start + min_advance, end)
+            if pos != -1:
+                split_at = pos + len(sep)
+                break
+        if split_at <= start:
+            split_at = end
+        pieces.append(body[start:split_at])
+        start = split_at
+    return pieces
+
+
+def _unique_batch_name(desired: str, used: set[str]) -> str:
+    """Return *desired* if unused, else append a numeric suffix before the extension."""
+    if desired not in used:
+        used.add(desired)
+        return desired
+    stem = Path(desired).stem
+    suffix = Path(desired).suffix
+    counter = 2
+    while True:
+        candidate = f"{stem}_{counter}{suffix}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        counter += 1
+
+
+def _unique_stem(stem: str, used_stems: set[str]) -> str:
+    if stem not in used_stems:
+        used_stems.add(stem)
+        return stem
+    counter = 2
+    while True:
+        candidate = f"{stem}_{counter}"
+        if candidate not in used_stems:
+            used_stems.add(candidate)
+            return candidate
+        counter += 1
+
+
 def batch_documents(doc_files, batch_chars=120_000):
     """Pack documents into batches of about batch_chars characters: small files share a batch; a file larger
-    than batch_chars is split into parts, each keeping the document's [SOURCE: ...] provenance header plus
-    "part n of N", one part per batch. Returns a list of batches, each a list of (file name, text)."""
+    than batch_chars is split into parts on paragraph/line/word boundaries, each keeping the document's
+    [SOURCE: ...] provenance header plus "part n of N", one part per batch. Returns a list of batches,
+    each a list of (file name, text)."""
+    if batch_chars <= 0:
+        raise ValueError(f"batch_chars must be positive, got {batch_chars!r}")
     batches, current, size = [], [], 0
+    used_names: set[str] = set()
+    used_part_stems: set[str] = set()
     for f in doc_files:
-        text = Path(f).read_text()
+        path = Path(f)
+        text = path.read_text(encoding="utf-8")
         if len(text) > batch_chars:
-            first = text.split("\n", 1)[0]
-            if first.startswith("[SOURCE:") and first.endswith("]"):
+            first, sep, rest = text.partition("\n")
+            has_source_header = first.startswith("[SOURCE:") and first.endswith("]")
+            if has_source_header:
                 header = first[:-1]
+                body = rest.lstrip("\n") if sep else ""
             else:
-                header = f"[SOURCE: {Path(f).name}"
-            body = text[len(first) :] if first.startswith("[SOURCE:") else text
-            pieces = [body[i : i + batch_chars] for i in range(0, len(body), batch_chars)]
+                header = f"[SOURCE: {path.name}"
+                body = text
+            pieces = _split_on_boundary(body, batch_chars)
+            part_stem = _unique_stem(path.stem, used_part_stems)
             for n, piece in enumerate(pieces, 1):
-                name = f"{Path(f).stem}.part{n}.txt"
+                name = _unique_batch_name(f"{part_stem}.part{n}.txt", used_names)
                 batches.append([(name, f"{header} | part {n} of {len(pieces)}]\n\n{piece}")])
             continue
         if size + len(text) > batch_chars and current:
             batches.append(current)
             current, size = [], 0
-        current.append((Path(f).name, text))
+        current.append((_unique_batch_name(path.name, used_names), text))
         size += len(text)
     if current:
         batches.append(current)
