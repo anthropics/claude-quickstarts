@@ -1,0 +1,68 @@
+{
+ "setups": {
+  "cheap": {
+   "usd_pr": 0.355,
+   "minutes_mean": 4.15
+  },
+  "balanced": {
+   "usd_pr": 1.032,
+   "minutes_mean": 6.44
+  },
+  "thorough": {
+   "usd_pr": 3.244,
+   "minutes_mean": 7.7
+  },
+  "opus_only": {
+   "usd_pr": 1.388,
+   "minutes_mean": 6.42
+  },
+  "fan_out": {
+   "usd_pr": 1.63,
+   "minutes_mean": 6.52
+  },
+  "one_session": {
+   "usd_pr": 0.753,
+   "minutes_mean": 3.23
+  }
+ },
+ "large_prs": {
+  "later_push": {
+   "cheap": {
+    "usd_new_diff_only": 0.177,
+    "usd_whole_pr_again": 0.51,
+    "minutes_new_diff_only": 1.388,
+    "minutes_whole_pr_again": 4.348
+   },
+   "balanced": {
+    "usd_new_diff_only": 0.875,
+    "usd_whole_pr_again": 1.462,
+    "minutes_new_diff_only": 6.228,
+    "minutes_whole_pr_again": 7.512
+   },
+   "thorough": {
+    "usd_new_diff_only": 2.041,
+    "usd_whole_pr_again": 3.839,
+    "minutes_new_diff_only": 4.823,
+    "minutes_whole_pr_again": 8.399
+   },
+   "opus_only": {
+    "usd_new_diff_only": 0.466,
+    "usd_whole_pr_again": 1.591,
+    "minutes_new_diff_only": 2.237,
+    "minutes_whole_pr_again": 7.437
+   },
+   "fan_out": {
+    "usd_new_diff_only": 1.308,
+    "usd_whole_pr_again": 2.355,
+    "minutes_new_diff_only": 6.689,
+    "minutes_whole_pr_again": 9.659
+   },
+   "one_session": {
+    "usd_new_diff_only": 0.234,
+    "usd_whole_pr_again": 0.773,
+    "minutes_new_diff_only": 1.089,
+    "minutes_whole_pr_again": 3.391
+   }
+  }
+ }
+}

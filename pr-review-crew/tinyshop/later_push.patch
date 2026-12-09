@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t <t@example.com>
+Date: Thu, 1 Jan 2026 00:00:00 +0000
+Subject: [PATCH] Order page: send the handling flags as a list
+
+---
+ tinyshop/static/app.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tinyshop/static/app.js b/tinyshop/static/app.js
+index ca455dd..4edeecb 100644
+--- a/tinyshop/static/app.js
++++ b/tinyshop/static/app.js
+@@ -168,7 +168,7 @@ $("coupon-form").onsubmit = (event) => {
+ $("quote-form").onsubmit = (event) => {
+   event.preventDefault();
+   act(event.submitter, async () => {
+-    const flags = ["fragile", "cold"].filter((flag) => $(flag).checked).join(",");
++    const flags = ["fragile", "cold"].filter((flag) => $(flag).checked);
+     const quote = await call("shipping_quote", {
+       order_id: state.order.order_id, country: $("country").value, flags,
+     });
+-- 
+2.55.0
+

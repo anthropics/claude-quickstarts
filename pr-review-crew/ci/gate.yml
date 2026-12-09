@@ -1,0 +1,71 @@
+# The hard gate, for teams that need one: your own GitHub App sets the check "review-crew / people", so no
+# workflow on a branch can post it. Put this file in .github/workflows/ beside review.yml. It runs from the default
+# branch when each run of review-crew starts (the check waits) and after it ends. It refuses a run that is not review.yml on one pull request of this
+# repository at its current head and branch, works out the critical areas again from the default branch's crew.toml
+# and GitHub's own file list, counts a change of base or a second pull request from the branch as doubt, and never
+# lowers the App's earlier count (a force push starts it again). Only then does it set the App's mark and check.
+# Set it up once:
+#   - a GitHub App with checks: write and pull requests: read, installed on this repository;
+#   - its id and private key as secrets CREW_APP_ID and CREW_APP_KEY of an environment "crew-gate" whose deployment
+#     branches are the default branch only, and its slug as the repository variable CREW_APP_SLUG;
+#   - [review] gate = "app" in crew.toml, so the Actions jobs only ask for reviewers;
+#   - in branch protection or a ruleset, the required check "review-crew / people" with your App as its source;
+#   - the crew's requirements pinned with hashes, and these actions pinned by commit, since this job holds the App's
+#     key and token.
+# Known limits: who wrote a commit comes from its email address, so a writer can pass as someone else; GitHub lists
+# at most 250 commits of a pull request.
+# In a merge queue, the queue job runs when review-crew's run on the queue's commit ends, from the default branch, and
+# sets the App's check there when the pull request's own check passed. So the App's key never reaches the queue's
+# branch, which holds the pull request's code and its copy of these workflows.
+name: review-crew-gate
+on:
+  workflow_run: { workflows: [review-crew], types: [requested, completed] } # requested: the check waits at once
+permissions: {}
+concurrency: { group: "review-crew-gate-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.id }}", cancel-in-progress: false }
+jobs:
+  gate:
+    if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: crew-gate
+    permissions: { actions: read, contents: read } # this job's own token: read the run's artifact and the default branch
+    env:
+      CREW: trusted/tools/pr-crew
+    steps:
+      - uses: actions/checkout@v6 # the default branch only: nothing of the pull request runs here
+        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -r "$CREW/requirements.txt"
+      - uses: actions/download-artifact@v4 # the crew's report from the run being checked, read as untrusted data
+        if: github.event.workflow_run.event == 'pull_request'
+        continue-on-error: true
+        with: { name: crew-report, path: "${{ runner.temp }}/report", run-id: "${{ github.event.workflow_run.id }}", github-token: "${{ github.token }}" }
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with: { app-id: "${{ secrets.CREW_APP_ID }}", private-key: "${{ secrets.CREW_APP_KEY }}" }
+      - name: Check the run, work out who must approve, and set the App's mark and check
+        env: { GH_TOKEN: "${{ steps.app.outputs.token }}", CREW_APP_SLUG: "${{ vars.CREW_APP_SLUG }}" }
+        run: |
+          mkdir -p "$RUNNER_TEMP/report"
+          python "$CREW/ci/state.py" gate --report "$RUNNER_TEMP/report" --config trusted/crew.toml
+  queue:
+    if: github.event.workflow_run.event == 'merge_group' && github.event.action == 'completed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: crew-gate
+    permissions: { contents: read }
+    env:
+      CREW: trusted/tools/pr-crew
+    steps:
+      - uses: actions/checkout@v6 # the default branch only: the queue's commit holds the pull request's code
+        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -r "$CREW/requirements.txt"
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with: { app-id: "${{ secrets.CREW_APP_ID }}", private-key: "${{ secrets.CREW_APP_KEY }}" }
+      - name: Set the App's people check on the queue's commit when the pull request's own check passed
+        env: { GH_TOKEN: "${{ steps.app.outputs.token }}", CREW_APP_SLUG: "${{ vars.CREW_APP_SLUG }}" }
+        run: python "$CREW/ci/state.py" queue --config trusted/crew.toml

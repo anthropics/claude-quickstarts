@@ -1,0 +1,18 @@
+# Read by the PR crew from the base commit of a pull request, never from its head.
+[project]
+test = "python -m pytest -q -p no:cacheprovider"
+test_fast = "python -m pytest -q -p no:cacheprovider -m 'not browser'"
+app = "python -m tinyshop.web --port {port}"
+app_url = "http://127.0.0.1:{port}/"
+rules = "RULES.md"
+
+[paths]
+skip = ["**/*.md", "docs/**", "**/*.lock", "**/package-lock.json", "**/generated/**"]
+protected = ["tests/**", "conftest.py", "**/conftest.py", ".github/**", "crew.toml"]
+
+[review]  # who approves: read from base, like everything here
+mode = "observe"  # "enforce" requests reviewers and sets the approvals check
+low_needs = "no_logic_change"  # low also needs code to show no logic changed; "model": the model's word and at most 100 lines
+critical = ["tinyshop/payments.py", "tinyshop/permissions.py", "tinyshop/money.py"]  # critical areas: two people
+# Always critical: crew.toml, CI files, CODEOWNERS, the crew's own folder, the rules files named
+# above (RULES.md), and agent instruction files (CLAUDE.md, AGENTS.md, GEMINI.md, REVIEW.md, .claude/)

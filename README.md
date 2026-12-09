@@ -56,6 +56,12 @@ An autonomous coding agent powered by the Claude Agent SDK. This project demonst
 
 [Go to Autonomous Coding Agent Quickstart](./autonomous-coding)
 
+### Pull Request Review Crew
+
+A crew of agents on the Claude Agent SDK that reviews each pull request. This project demonstrates how to split code review into steps with their own agents and prompts (find, prove, fix and review), while plain code decides what stands: every finding needs a failing test that the crew's code runs, and every fix must pass it. The crew rates each change's risk, leaves one comment with its fixes, and runs in GitHub Actions or from the command line.
+
+[Go to Pull Request Review Crew Quickstart](./pr-review-crew)
+
 ### Managed Agents: Chat SDK
 
 A browser chat app powered by Claude Managed Agents and Vercel's Chat SDK. This project demonstrates how to pair a persistent Managed Agents session per conversation with a chat surface: a research analyst researches with web search and streams its brief token by token while a live feed shows the tool calls. The same handler runs on Slack, Teams, Discord, Telegram, or WhatsApp by swapping the Chat SDK adapter.

@@ -1,0 +1,11 @@
+{
+ "setup": "cheap",
+ "headline": "Ticking Fragile or Keep cold makes the page send flags as a string such as \"cold\"; the server reads it character by character and answers 400 \"unknown handling flag 'c'\".",
+ "first": "The fault is in shipping.surcharge_cents, which iterated over whatever it was given, so a string flag such as \"cold\" was read character by character and rejected as unknown flag 'c'. It now splits a string on commas, strips blanks and drops empty parts, so \"cold\", \"fragile,cold\" and \"\" all work while lists and bad flags behave as before. Both tests in tests/test_crew_b1.py and all 11 tests in tests/test_web.py and tests/test_web_server.py pass.",
+ "then": "The line at fault is shipping.surcharge_cents, which iterated over any flags value, so a string was read per character and an int, bool or dict was not rejected as bad input. It now splits a comma-separated string, raises ValueError for any flags value that is not a string, list or tuple, and rejects non-string items as unknown flags, so the bad-type input answers 400. Both tests in tests/test_crew_b1.py, the bad-type test, and all 11 tests in tests/test_web.py and tests/test_web_server.py pass; the temporary test file was removed.",
+ "log": [
+  "review: 5 turns, 13 s, 0.043 dollars",
+  "fix:B1:repair: 5 turns, 23 s, 0.002 dollars",
+  "review: 5 turns, 24 s, 0.027 dollars"
+ ]
+}
