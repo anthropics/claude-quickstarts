@@ -224,7 +224,7 @@ def commit_and_push(repo, args, tree, patch, head, branch, fixes, rules) -> str:
     git(tree, "-c", f"user.name={BOT}", "-c", f"user.email={BOT_EMAIL}", "-c", "commit.gpgsign=false",
         "commit", "-q", "-m", f"Fix {refs}, found by the review crew on #{args.pr}")
     commit = git(tree, "rev-parse", "HEAD").strip()
-    if bad := refused(git(tree, "diff-tree", "-r", "--raw", "--no-renames", "-z", head, commit), rules):
+    if bad := refused(git(tree, "diff-tree", "-r", "--raw", "--no-renames", "--ignore-submodules=none", "-z", head, commit), rules):
         return bad
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     try:

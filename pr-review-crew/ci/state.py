@@ -4,8 +4,9 @@ the mark for this head, updates the one comment and, in enforce mode, asks for r
 
 The mark is a check run, "review-crew / mark", on the head it describes: which head the crew reviewed to the end,
 and how many people must approve. People cannot create or edit check runs; only apps can. Any workflow in the
-repository can, though, including one on a branch that anyone with push access made, so the mark and the check
-guard against mistakes and against authors who leave workflows alone. They are not a hard gate (ci/README.md).
+repository can, though, including one on a branch that anyone with push access made, and a job in a fork's pull
+request makes a check run of its own name on the fork's commits. So the mark and the check guard against mistakes
+and against authors who leave workflows alone. They are not a hard gate (ci/README.md).
 The comment is for people to read; nothing is decided from it.
 
     python state.py since      --pr N [--base REF] [--with-run]      # the last reviewed head, or nothing
@@ -47,6 +48,7 @@ FINISHED = {"clean", "found", "not_proven", "skipped"}  # a review that ran to i
 WORDS = {0: "no person needs to approve it", 1: "one person other than the author approves it",
          2: "two people other than the author approve it"}  # as report.py words them
 MOST_COMMITS = 50  # how far back since and comment look for a mark
+COUNTED = re.compile(r"[0-9]{1,4} of [0-2] approvals from people who wrote none of its commits")  # the title settle() gives
 
 
 def api(path, *more):
@@ -460,7 +462,9 @@ def queue(args):
     pull request's code. GitHub names the queue's branch after the pull request at its end
     (gh-readonly-queue/<base>/pr-<N>-<sha>, where sha is the commit the group was built on); only N is read.
     The people check goes on the queue's commit as passed only when the same app's newest people check on
-    that pull request's current head passed; otherwise as failed, so the queue drops it with a reason."""
+    that pull request's current head passed and carries the title the crew gives it; otherwise as failed, so
+    the queue drops it with a reason. A pull request from a fork always fails here: the crew never reviews one,
+    so any people check on its head came from a workflow in the fork's own commits."""
     rules, review = settings_from(args.config)
     if rules["mode"] != "enforce":
         return print("observe mode: nothing set")
@@ -484,10 +488,13 @@ def queue(args):
     into = str(group.get("base_ref") or "").removeprefix("refs/heads/")
     if into and pull["base"]["ref"] != into:
         return check(sha, False, f"Pull request #{number} no longer goes into the queue's branch", failed=True)
+    if (pull["head"].get("repo") or {}).get("full_name") != os.environ["GITHUB_REPOSITORY"]:
+        return check(sha, False, f"Pull request #{number} comes from a fork, which the crew does not review", failed=True)
     runs = [r for page in api(f"commits/{head}/check-runs?check_name={quote(PEOPLE_CHECK)}&filter=all")
             for r in page.get("check_runs") or [] if r.get("name") == PEOPLE_CHECK and (r.get("app") or {}).get("slug") == APP]
     newest = max(runs, key=lambda r: r.get("id") or 0, default={})
-    if newest.get("status") == "completed" and newest.get("conclusion") == "success":
+    title = str((newest.get("output") or {}).get("title") or "")  # a workflow job's own check run has none
+    if newest.get("status") == "completed" and newest.get("conclusion") == "success" and COUNTED.fullmatch(title):
         return check(sha, True, f"Pull request #{number} has the approvals it needs")
     return check(sha, False, f"Pull request #{number} does not have the approvals it needs", failed=True)
 

@@ -1231,7 +1231,7 @@ Enforce mode and GitHub:
 | If | Then |
 |---|---|
 | You want low risk to skip a person | Set GitHub's own required approvals to zero and require the crew's check, which stops honest mistakes only |
-| You want a hard gate | Post that check from your own GitHub App with `ci/gate.yml` |
+| You want a hard gate | Post that check from your own GitHub App with `ci/gate.yml`, and require branches to be up to date |
 | You want a person on everything | Keep GitHub's count at one |
 | You use a merge queue | `ci/review.yml` also runs on `merge_group`, so the required check reports there too |
 | You stack pull requests | The crew reviews each one, with settings from your default branch, never from the stack's base |
@@ -1298,7 +1298,7 @@ In [`pipeline.py`](pipeline.py): `EFFORT`, `room()`, `patcher_room()`.
 
 ### Calling an agent
 
-Every agent goes through `ask()`. On the Agent SDK it opens one session with the step's model, prompt, tools and hooks, and counts the cost even when the call fails. `setting_sources=[]` keeps the pull request's own `CLAUDE.md` and settings out of the session.
+Every agent goes through `ask()`. On the Agent SDK it opens one session with the step's model, prompt, tools and hooks, and counts the cost even when the call fails. `setting_sources=[]` keeps the pull request's own `CLAUDE.md` and settings out of the session. Claude Code runs on your machine, so the copy it starts in leaves out `.git`, the scheduled tasks in `.claude` and links that lead out of the repository, and Claude Code runs no git of its own there.
 
 In [`pipeline.py`](pipeline.py): `ask()`.
 
@@ -1964,7 +1964,7 @@ fixed. If you find no bug, change nothing and give an empty list.
 | Agent SDK | The tables ran on `claude-agent-sdk` 0.2.181, with `permission_mode="dontAsk"` and the hook deciding each tool call |
 | Auto mode | One run of the default in auto mode, on the 58 pull requests with known bugs, with Claude Code's own classifier. It fixed 51 of 73 known bugs, against 57, 48 and 53 in the three earlier runs, and auto mode denied none of 2,682 shell commands. The crew cost 1.26 dollars a pull request, against 1.20 to 1.26. The classifier's own requests added 0.74, and the server-side check is at no charge. Median minutes were 5.7, against 5.0 to 7.3. `results/auto_run.json` has the numbers |
 | The fresh set, three times | We used it a second time to measure the rules on this page. We chose no rule or setting from its results but one: the control check's fix below. A third run measured auto mode, and we picked nothing from it but the mode |
-| Code after the runs | We fixed the hook's stall. Stalled final-test runs ran again, and stalled tuning runs were left out. Sandbox hardening sends models nothing new. We tightened the strict rule for low, so docstrings count as logic, and recounted from the saved runs. We formatted the code and split managed.py's loop into take_turn() and a function for one tool call. Some shell commands failed to start because of our hook, which we fixed, and the runs they touched ran again live |
+| Code after the runs | We fixed the hook's stall. Stalled final-test runs ran again, and stalled tuning runs were left out. Sandbox hardening sends models nothing new but a note to call a tool again when it waited too long for another call, and drops the CLI's notes on changed files, its line on dollars left, its auto mode tips and a placeholder tool. Compaction is off, so a session past its context window ends unfinished. Each session now runs one command at a time, so minutes can run a little higher than the tables. We tightened the strict rule for low, so docstrings count as logic, and recounted from the saved runs. We formatted the code and split managed.py's loop into take_turn() and a function for one tool call. Some shell commands failed to start because of our hook, which we fixed, and the runs they touched ran again live |
 | Memory | The pull requests are public code, so the models may remember some of them |
 | Minutes | Our own test setup's waits aren't counted. Our own load slowed Opus on the day of the final runs, so the crews' minutes are medians from our earlier runs, checked on a sample of reviews on the final code |
 | Graders | The three graders split on 22% of their rulings on the default's runs |

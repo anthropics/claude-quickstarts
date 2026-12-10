@@ -36,11 +36,15 @@ from repo import (
     where_found,
 )
 from sandbox import (
+    CLI_RUNS,
     GIT_SAFETY,
     PROOF_SECONDS,
     SAFE_PATH,
+    NoResult,
     TestRun,
+    absolute_path,
     clear_crew_folder,
+    clear_for_cli,
     failed_at,
     fresh_copy,
     has_line,
@@ -147,6 +151,8 @@ def placed(leg) -> TestRun:
     that collected nothing, so the next place is tried and then it is not proven."""
     try:
         return leg.result()
+    except NoResult:  # the clock cut it: the finding stays open, never proved
+        raise
     except (ValueError, OSError) as error:
         return TestRun(4, errors=1, tail=f"the test could not be placed: {shown(str(error), 200)}")
 
@@ -581,9 +587,13 @@ def fix_copy(pr, ref: str, start=None, proof=None, fresh: bool = True) -> Path:
     if fresh:
         fresh_copy(Path(start or pr.head_dir), tree)
         if proof and proof.get("path"):
-            inside(tree, proof["path"]).parent.mkdir(parents=True, exist_ok=True)
-            inside(tree, proof["path"]).write_text(proof["source"])
+            try:
+                inside(tree, proof["path"]).parent.mkdir(parents=True, exist_ok=True)
+                inside(tree, proof["path"]).write_text(proof["source"])
+            except ValueError as error:  # a path that leads outside the copy
+                raise OSError(str(error)) from error
         clear_crew_folder(tree)
+        clear_for_cli(tree)  # the patcher's CLI starts here
         ignore_files_from_base(
             pr, tree
         )  # no ignore file of the pull request's blinds the patcher's Grep
@@ -591,6 +601,24 @@ def fix_copy(pr, ref: str, start=None, proof=None, fresh: bool = True) -> Path:
         pr.read_only.append(old)
         pr.before[ref] = snapshot(tree)
     return tree
+
+
+def tested_copy(pr, tree: Path, dest: Path) -> Path:
+    """A copy of tree for our code's tests, with head's own .claude link or scheduled-task files back
+    in it: clear_for_cli takes them out of the folders where a CLI runs, and the pull request's tests
+    may read them."""
+    fresh_copy(tree, dest)
+    link = pr.head_dir / ".claude"
+    if link.is_symlink() and not os.path.lexists(dest / ".claude"):
+        (dest / ".claude").symlink_to(os.readlink(link))  # export kept it: it leads inside the copy
+    for rel in CLI_RUNS:
+        if is_plain_file(pr.head_dir, rel) and not os.path.lexists(dest / rel):
+            try:
+                inside(dest, rel).parent.mkdir(parents=True, exist_ok=True)
+                inside(dest, rel).write_bytes(inside(pr.head_dir, rel).read_bytes())
+            except ValueError:  # a path that leads outside the copy: that file stays out
+                continue
+    return dest
 
 
 def snapshot(root: Path) -> dict:
@@ -678,7 +706,7 @@ def byte_lines(data: bytes) -> list[bytes]:
 def git_env(home, **more) -> dict:
     """An environment for git that reads no system or user settings."""
     return {
-        "PATH": os.environ.get("PATH", ""),
+        "PATH": absolute_path(os.environ.get("PATH", "")),  # never a git of the copy's
         "HOME": str(home),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
@@ -851,9 +879,12 @@ def check_fix(pr, tree: Path, start, proof: dict) -> dict:
     for rel in new:  # files the code did not have: no part of the patch, so not of the check
         if (tree / rel).is_symlink() or (tree / rel).is_file():
             (tree / rel).unlink()
-    check = fresh_copy(tree, tree.with_name(tree.name + "-check"))
-    inside(check, path).parent.mkdir(parents=True, exist_ok=True)
-    inside(check, path).write_text(proof["source"])  # afresh, whatever the patcher's copy holds
+    try:
+        check = tested_copy(pr, tree, tree.with_name(tree.name + "-check"))
+        inside(check, path).parent.mkdir(parents=True, exist_ok=True)
+        inside(check, path).write_text(proof["source"])  # afresh, whatever the patcher's copy holds
+    except ValueError as error:  # a path that leads outside the copy: the fix is not checked, and fails
+        raise OSError(str(error)) from error
     keep = [p for p in changed if p not in broken]
     patch = make_patch(start, tree, keep)
     proof_run = only_file(run_tests(pr, check, [path], pr.config.test, 300), path)
@@ -915,7 +946,7 @@ def failing_on(pr, tree: Path, nodeids) -> set:
     ][:20]
     if not ids:
         return set()
-    copy = fresh_copy(tree, pr.out / "work" / "culprit" / tree.name)
+    copy = tested_copy(pr, tree, pr.out / "work" / "culprit" / tree.name)
     return {
         f["nodeid"] for f in run_tests(pr, copy, ids, pr.config.test, pr.config.timeout).failures
     } & set(ids)
@@ -1232,7 +1263,11 @@ def standing(fixing):
 async def put_together(pr, fixing, rebase=None):
     """Returns the combined copy's facts (with "built": each fix's patch in it), or None when no
     fix stands. A fix that clashes or fails its proof together comes out, and so does the one
-    fix that breaks the suite; a suite that fails with no fix to blame leaves none standing."""
+    fix that breaks the suite; a suite that fails with no fix to blame leaves none standing.
+    After a jail that did not end (pr.stuck), no fix's copy is read: none stands."""
+    if getattr(pr, "stuck", False):
+        (pr.out / "fixes" / "together.patch").unlink(missing_ok=True)
+        return None
     got = None
     while green := standing(fixing):
         got = await asyncio.to_thread(together, pr, green, in_thread(rebase))
@@ -1347,6 +1382,7 @@ def review_copy(pr, got):
     here = fresh_copy(got["copy"], pr.out / "work" / "review-together" / "fixed")
     ignore_files_from_base(pr, here)  # nor the reviewer's
     clear_crew_folder(here)  # the pull request may commit .crew, even as a link
+    clear_for_cli(here)  # the reviewer's CLI starts here
     pr.read_only.append(fresh_copy(pr.base_dir, here / ".crew" / "base"))
     return here
 
@@ -1701,6 +1737,7 @@ def rebaser(pr, ask, guard, patcher, prompt, tools):
             pr.calls.discard(call)
 
     async def rebase_once(f, copy):
+        f["fix"].pop("rebase_tree", None)  # this rebase writes that folder again: until it stands, nothing merges from it
         tree, start = (
             pr.out / "work" / "fix" / f"{f['ref']}-rebase",
             pr.out / "work" / "fix" / f"{f['ref']}-rebase-from",
@@ -1708,7 +1745,11 @@ def rebaser(pr, ask, guard, patcher, prompt, tools):
         await asyncio.to_thread(
             fresh_copy, copy, start
         )  # what it was made on, for a later three-way merge
-        before = await asyncio.to_thread(rebase_copy, pr, f, copy, tree)
+        try:
+            before = await asyncio.to_thread(rebase_copy, pr, f, copy, tree)
+        except (OSError, ValueError) as error:  # a proof path that leads outside the copy: no rebase
+            pr.log(f"fix:{f['ref']}:rebase: {shown(str(error), 200)}")
+            return False
         s = session(
             patcher["model"],
             prompt,
@@ -1751,6 +1792,7 @@ def rebase_copy(pr, f, copy, tree):
     inside(tree, f["proof"]["path"]).parent.mkdir(parents=True, exist_ok=True)
     inside(tree, f["proof"]["path"]).write_text(f["proof"]["source"])
     ignore_files_from_base(pr, tree)
+    clear_for_cli(tree)  # before the snapshot: the patcher's CLI starts here
     return snapshot(tree)
 
 
@@ -1764,7 +1806,7 @@ def take_rebase(pr, f, tree, before, copy) -> bool:
             return False
         for rel in new:
             (tree / rel).unlink(missing_ok=True)
-        check = fresh_copy(tree, tree.with_name(tree.name + "-check"))
+        check = tested_copy(pr, tree, tree.with_name(tree.name + "-check"))
     except (OSError, shutil.Error):
         return False
     if not passed_cleanly(
