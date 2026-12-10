@@ -27,6 +27,8 @@ def parcel_band(grams: int) -> str:
 
 
 def zone_for(country: str) -> str:
+    if not isinstance(country, str):
+        raise ValueError("a country is a name")
     return ZONES.get(country.upper(), "far")
 
 
