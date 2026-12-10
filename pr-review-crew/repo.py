@@ -22,8 +22,10 @@ import earlier as earlier_report  # what a later push carries over
 from sandbox import (
     ALWAYS,
     CI,
+    CLI_RUNS,
     DATA,
     DOCS,
+    FIRST_PROCESS,
     FIXTURES,
     GIT_SAFETY,
     HIDDEN,
@@ -35,6 +37,7 @@ from sandbox import (
     TEST_MODULE,
     as_data,
     clear_crew_folder,
+    clear_for_cli,
     fresh_copy,
     has_line,
     inert,
@@ -50,6 +53,7 @@ from sandbox import (
     scrubbed_env,
     shown,
     src_path,
+    stays_below,
 )
 
 PASTE_DIFF, BODY_MOST, FILES_MOST, FACTS_MOST = 60_000, 8_000, 200, 6_000
@@ -86,16 +90,17 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(argv, check=True, text=True, errors="replace", capture_output=True, env=git_env()).stdout  # noqa: S603
 
 
+def git_names(repo: Path, *args: str) -> list[str]:
+    """The paths a git command lists with -z. Bytes that are not UTF-8 become U+FFFD, as everywhere in
+    the crew, and no line ending in a name is changed."""
+    argv = ["git", *GIT_SAFETY, "-C", str(repo), *args]
+    out = subprocess.run(argv, check=True, capture_output=True, env=git_env()).stdout  # noqa: S603
+    return [p.decode("utf-8", "replace") for p in out.split(b"\0") if p]
+
+
 def changed_files(repo: Path, base: str, head: str) -> list[str]:
-    out = git(
-        repo,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "-z",
-        f"{checked_ref(base)}...{checked_ref(head)}",
-    )
-    return [p for p in out.split("\0") if p]
+    return git_names(repo, "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z",  # .gitmodules' ignore hides none
+                     f"{checked_ref(base)}...{checked_ref(head)}")
 
 
 def diff_text(repo, base, head, files, context="-U3", funcs=False) -> str:
@@ -103,7 +108,7 @@ def diff_text(repo, base, head, files, context="-U3", funcs=False) -> str:
     function boundaries by language, so a changed method is shown, not its whole class."""
     if not files:
         return ""
-    flags = "--no-color --no-ext-diff --no-textconv --no-renames --text".split()
+    flags = "--no-color --no-ext-diff --no-textconv --no-renames --text --ignore-submodules=none".split()
     lead = []
     if funcs:
         drivers = private() / "git-home" / "diff-drivers"
@@ -131,30 +136,58 @@ def binary_files(pr, files) -> set[str]:
 
 
 def export(repo: Path, ref: str, dest: Path) -> Path:
-    """The files at ref from git's objects: no .git folder, no attributes, no path outside."""
+    """The files at ref from git's objects: no .git folder, no attributes, nothing outside dest.
+    Each file is created new and never through a link, since the links are made last. Then any
+    link that leads out of dest or into a .git folder is removed, so no later write or git call
+    that follows one can leave the copy. Two names that read the same (bytes that are not UTF-8
+    become U+FFFD) keep the first."""
     dest.mkdir(parents=True)
-    entries = []
-    for entry in git(repo, "ls-tree", "-r", "-z", "--full-tree", checked_ref(ref)).split("\0"):
+    files, links = [], []
+    for entry in git_names(repo, "ls-tree", "-r", "-z", "--full-tree", checked_ref(ref)):
         meta, _, path = entry.partition("\t")
-        if entry and meta.split()[1] == "blob" and ".git" not in Path(path).parts:
-            entries.append((meta.split()[0], meta.split()[2], path))
-    shas = "".join(f"{sha}\n" for _, sha, _ in entries).encode()
+        mode, kind, sha = meta.split()
+        parts = path.split("/")
+        if kind == "blob" and not any(p in ("", ".", "..") or p.lower() == ".git" for p in parts):
+            files.append((mode, sha, path))
+    shas = "".join(f"{sha}\n" for _, sha, _ in files).encode()
     argv = ["git", *GIT_SAFETY, "-C", str(repo), "cat-file", "--batch"]
     batch, at = subprocess.run(argv, check=True, capture_output=True, input=shas, env=git_env()).stdout, 0  # noqa: S603
-    for mode, _sha, path in entries:
+    for mode, _sha, path in files:
         end = batch.index(b"\n", at)
         size = int(batch[at:end].split()[2])
         data, at = batch[end + 1 : end + 1 + size], end + 2 + size
         target = dest / path
-        if not target.resolve().is_relative_to(dest.resolve()):
-            continue  # a crafted path that leaves the folder is left out
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if mode == "120000":
-            target.symlink_to(os.fsdecode(data))
-        else:
-            target.write_bytes(data)
-            target.chmod(0o755 if mode == "100755" else 0o644)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)  # no link exists yet to lead it astray
+            if mode == "120000":
+                links.append((target, os.fsdecode(data)))
+                continue
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755 if mode == "100755" else 0o644)
+        except OSError:
+            continue  # the same name twice, or a name under a file
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            os.fchmod(f.fileno(), 0o755 if mode == "100755" else 0o644)
+    made = []
+    for target, to in links:
+        try:
+            target.symlink_to(to)
+            made.append(target)
+        except OSError:
+            continue
+    root = dest.resolve()
+    while bad := [p for p in made if not leads_inside(p, root)]:  # one link can lead through another
+        for p in bad:
+            p.unlink()
+            made.remove(p)
     return dest
+
+
+def leads_inside(link: Path, root: Path) -> bool:
+    """link, followed to its end, is in root and not in a .git folder, and no step on the way leaves root."""
+    end = Path(os.path.realpath(link))
+    inside_root = end.is_relative_to(root) and not any(p.lower() == ".git" for p in end.relative_to(root).parts)
+    return inside_root and stays_below(root, str(link))
 
 
 def prompt_files() -> dict[str, str]:
@@ -240,6 +273,7 @@ class PR:
     rules: str = ""
     facts: str = ""
     unseen: list = field(default_factory=list)  # changed files no agent could read
+    repository: Path | None = None  # the one session's .git, kept outside its folder with the jail (solo.start)
     diff_in_file: bool = False  # the diff was too long to paste and is in .crew/pr.diff
     read_only: list = field(default_factory=list)
     cleanup: list = field(default_factory=list)
@@ -251,9 +285,10 @@ class PR:
     rows: list = field(default_factory=list)  # report.json's steps, one row a call
     together: dict | None = None  # the last combined copy's facts, once fixes went together
     parallel: int = 1  # calls running at once, for the cap's fair share
-    running: set = field(default_factory=set)  # the processes run() has started and not yet reaped
+    running: set = field(default_factory=set)  # the processes run() has started, until their jails have ended
     calls: set = field(default_factory=set)  # model calls running beside the main work (classifier, rebase)
     era: int = 0  # moves on when the clock is up (sandbox.stop_children)
+    stuck: bool = False  # a jail did not end: no model call starts (sandbox.grant) and no fix is put together
     findings: dict = field(default_factory=dict)  # ref -> finding, kept by pipeline.py
     skip_reason: str = ""  # why there is nothing to review
     docs_diff: str = ""  # the docs' diff as the agents were given it, kept where no agent writes
@@ -362,7 +397,9 @@ def start(repo, base, head, out=None, test="", cap=8.0, minutes=25, sandbox=True
     if pr.since and not pr.files:
         pr.skip_reason = f"nothing the crew reviews changed since the last review ({pr.since[:12]})"
     taken = clear_crew_folder(pr.work_dir)  # the crew writes .crew itself
-    pr.unseen = [p for p in pr.files if (pr.head_dir / p).exists() and not is_plain_file(pr.work_dir, p)]
+    clear_for_cli(pr.work_dir)  # the CLI starts here
+    kept = {e.partition("\t")[2] for e in git_names(repo, "ls-tree", "-r", "-z", "--full-tree", checked_ref(head)) if " blob " in e}
+    pr.unseen = [p for p in pr.files if p in kept and p not in CLI_RUNS and not is_plain_file(pr.work_dir, p)]  # what head has
     pr.unseen += sorted(p for p in pr.pr_all if matches(p, skip) and not matches(p, LOGS)) + [".crew"] * taken
     check_jail(pr)
     pr.earlier = carried
@@ -402,6 +439,9 @@ def gather_facts(pr, merge_base) -> str:
         said.append(f"This is a later push. An earlier review covered this pull request up to commit {pr.since[:12]}."
                     " The diffs here show only what changed since then; .crew/base is still the code from before"
                     " the whole pull request.")
+    left = [".claude"] if (pr.head_dir / ".claude").is_symlink() else [p for p in CLI_RUNS if os.path.lexists(pr.head_dir / p)]
+    if left:
+        said.append(f"Your copy leaves out {' and '.join(left)}, which Claude Code would read. Its diff is below if the pull request changed it.")
     binary = binary_files(pr, pr.files)
 
     def kind(p):
@@ -435,9 +475,14 @@ def base_tests_on_head(pr) -> str:
     if not edited:
         return ""
     copy = fresh_copy(pr.head_dir, pr.out / "work" / "facts" / "base-tests")
-    for p in edited:
-        inside(copy, p).parent.mkdir(parents=True, exist_ok=True)
-        inside(copy, p).write_bytes(inside(pr.base_dir, p).read_bytes())
+    for p in list(edited):
+        try:
+            inside(copy, p).parent.mkdir(parents=True, exist_ok=True)
+            inside(copy, p).write_bytes(inside(pr.base_dir, p).read_bytes())
+        except ValueError:  # a path that leads outside the copy: that test is not run
+            edited.remove(p)
+    if not edited:
+        return ""
     r = run_tests(pr, copy, edited, pr.config.test, pr.config.timeout)
     head = (
         f"Base's versions of {len(edited)} test files this pull request edited or deleted"
@@ -917,9 +962,10 @@ def check(sandbox=True) -> list[str]:
         problems.append("bubblewrap is not installed: sudo apt-get install bubblewrap (or pass sandbox=False to"
                         " repo.start(), but only inside a throwaway container).")
     elif sandbox:
-        argv = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net", sys.executable, "-c", "pass"]
+        argv = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--chdir", "/",
+                sys.executable, "-I", "-S", "-c", FIRST_PROCESS, sys.executable, "-I", "-S", "-c", "pass"]  # as each jail starts
         try:
-            done = subprocess.run(argv, capture_output=True, timeout=60)  # noqa: S603
+            done = subprocess.run(argv, capture_output=True, timeout=60, env={"PATH": os.defpath})  # noqa: S603
             why = done.stderr.decode(errors="replace").strip()[:200] if done.returncode else ""
         except (OSError, subprocess.TimeoutExpired) as error:
             why = str(error)[:200]

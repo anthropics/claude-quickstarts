@@ -365,9 +365,14 @@ def checked_again(pr, e, rule, stood, changed) -> dict:
         "fail",
         "objected",
     ):  # only a fix its earlier review let stand
-        tree = fix_copy(pr, e["ref"], start, f["proof"])
-        if apply(pr, tree, e["patch"]):
-            judged = check_fix(pr, tree, start, f["proof"] | {"ref": e["ref"]})
+        try:
+            tree = fix_copy(pr, e["ref"], start, f["proof"])
+            applied = apply(pr, tree, e["patch"])
+            judged = check_fix(pr, tree, start, f["proof"] | {"ref": e["ref"]}) if applied else None
+        except OSError as error:  # a copy that could not be made or checked: the patcher fixes it again
+            applied, judged = None, None
+            f["why"] += f"; its earlier fix could not be checked ({error}), so the patcher fixes it again"
+        if judged:
             why = rule(
                 "fixed",
                 judged["broken"],
@@ -390,7 +395,7 @@ def checked_again(pr, e, rule, stood, changed) -> dict:
                 stood[e["ref"]] = pr.earlier.last[e["file"]] = tree
                 return f
             f["why"] += f"; its earlier fix no longer passes ({why}), so the patcher fixes it again"
-        else:
+        elif applied is False:
             f["why"] += "; its earlier fix no longer applies, so the patcher fixes it again"
     elif (
         e["fix_status"]

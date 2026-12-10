@@ -297,6 +297,7 @@ def modes_changed(pr) -> bool:
         "diff",
         "--raw",
         "--no-renames",
+        "--ignore-submodules=none",
         "-z",
         f"{checked_ref(pr.base)}...{checked_ref(pr.head)}",
     )
