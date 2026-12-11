@@ -45,7 +45,10 @@ export function payoffSchedule(
 /** Smallest whole-dollar payment that beats the first month's interest (the
  *  balance falls from there, though payoff can still exceed the 50-year cap). */
 export function minimumViablePayment(principal: number, aprPercent: number): number {
-  return Math.max(1, Math.ceil((principal * aprPercent) / 100 / 12) + 1);
+  const interest = principal * (aprPercent / 100 / 12);
+  const payment = Math.max(1, Math.floor(interest) + 1);
+  // At 15% on $2,400, interest rounds just below $30 but paying $30 leaves the balance flat.
+  return principal + interest - payment === principal ? payment + 1 : payment;
 }
 
 export interface GrowthPoint {
