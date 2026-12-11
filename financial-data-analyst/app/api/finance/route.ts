@@ -196,9 +196,9 @@ export async function POST(req: NextRequest) {
       messageStructure: JSON.stringify(
         anthropicMessages.map((msg) => ({
           role: msg.role,
-          content:
+          contentLength:
             typeof msg.content === "string"
-              ? msg.content.slice(0, 50) + "..."
+              ? msg.content.length
               : "[Complex Content]",
         })),
         null,
@@ -331,13 +331,10 @@ Focus on clear financial insights and let the visualization enhance understandin
         response.content[0].type === "text"
           ? response.content[0].text.length
           : 0,
-      toolOutput: response.content.find((c) => c.type === "tool_use")
-        ? JSON.stringify(
-            response.content.find((c) => c.type === "tool_use"),
-            null,
-            2,
-          )
-        : "No tool used",
+      toolName:
+        response.content.find(
+          (c): c is Anthropic.ToolUseBlock => c.type === "tool_use",
+        )?.name ?? "No tool used",
     });
 
     const toolUseContent = response.content.find(
