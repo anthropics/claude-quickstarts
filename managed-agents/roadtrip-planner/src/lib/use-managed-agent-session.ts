@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   accumulateManagedAgentsEvent,
   type AccumulatedEvent,
@@ -45,7 +45,13 @@ export function useManagedAgentSession(boot: {
   // Thinking previews are start-only (no deltas, no content), so the live
   // state is just "this thinking event id is open right now".
   const [liveThinkingId, setLiveThinkingId] = useState<string | null>(null);
-  const [working, setWorking] = useState(boot.working);
+  const [working, setWorkingState] = useState(boot.working);
+  const statusVersion = useRef(0);
+  const pendingSend = useRef<Promise<Response> | null>(null);
+  const setWorking = useCallback((value: boolean) => {
+    statusVersion.current++;
+    setWorkingState(value);
+  }, []);
   const [activity, setActivity] = useState<Activity | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -131,7 +137,7 @@ export function useManagedAgentSession(boot: {
       default:
         return;
     }
-  }, []);
+  }, [setWorking]);
 
   // The tail: opened once per session, reopened only by the browser's own
   // EventSource retry.
@@ -140,7 +146,18 @@ export function useManagedAgentSession(boot: {
     // the tail cannot deliver: a `status_idle` that fired in the gap (the
     // `working` field), and a session archived under this tab (the cookie
     // moved on, so reload into the new one).
-    const resync = () => {
+    // A newer sync can fail. Only discard a response after a newer one succeeds.
+    let latestRequest = 0;
+    let latestApplied = 0;
+    let closed = false;
+    const resync = async () => {
+      const request = ++latestRequest;
+      // A reconnect during a send can still see the idle session from before this turn.
+      if (pendingSend.current) {
+        await pendingSend.current.catch(() => {});
+        if (closed || request !== latestRequest) return;
+      }
+      const version = statusVersion.current;
       void fetch("/api/session", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -155,18 +172,22 @@ export function useManagedAgentSession(boot: {
               working?: boolean;
             } | null,
           ) => {
-            if (!data?.sessionId) return;
+            if (closed || request < latestApplied || !data?.sessionId) return;
+            latestApplied = request;
             if (data.sessionId !== boot.sessionId) {
-              window.location.reload();
+              if (request === latestRequest) window.location.reload();
               return;
             }
             if (data.events) {
               setEvents((current) => mergeLog(data.events as ManagedAgentEvent[], current));
             }
-            setWorking(Boolean(data.working));
+            // Keep the history, but a live status or send can be newer than the snapshot.
+            if (version !== statusVersion.current) return;
+            setWorkingState(Boolean(data.working));
             // The closing events for these previews may have fired in the
             // gap and arrived only through this fetch, never through apply.
             if (!data.working) {
+              setActivity(null);
               setPreview(null);
               setLiveThinkingId(null);
             }
@@ -179,18 +200,22 @@ export function useManagedAgentSession(boot: {
     source.onerror = resync; // EventSource retries on its own, and this re-syncs between tries
     source.onmessage = (message) =>
       apply(JSON.parse(message.data) as BetaManagedAgentsStreamSessionEvents);
-    return () => source.close();
+    return () => {
+      closed = true;
+      source.close();
+    };
   }, [apply, boot.sessionId]);
 
   const send = useCallback(async (text: string) => {
     setError(null);
     setWorking(true); // the echo and span events confirm momentarily
     try {
-      const res = await fetch("/api/chat", {
+      pendingSend.current = fetch("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ text }),
       });
+      const res = await pendingSend.current;
       if (!res.ok) {
         setWorking(false);
         setError(
@@ -201,8 +226,10 @@ export function useManagedAgentSession(boot: {
     } catch {
       setWorking(false);
       setError("send failed - is the dev server still running?");
+    } finally {
+      pendingSend.current = null;
     }
-  }, []);
+  }, [setWorking]);
 
   const interrupt = useCallback(async () => {
     await fetch("/api/interrupt", { method: "POST" }).catch(() => {});
