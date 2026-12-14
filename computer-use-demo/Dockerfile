@@ -90,6 +90,10 @@ RUN eval "$(pyenv init -)" && \
 
 ENV PATH="$HOME/.pyenv/shims:$HOME/.pyenv/bin:$PATH"
 
+# Optional package mirror for networks that cannot reach PyPI's file host.
+# It applies only to this build and is not set in the running container.
+ARG PIP_INDEX_URL
+
 RUN python -m pip install --upgrade pip==23.1.2 setuptools==58.0.4 wheel==0.40.0 && \
     python -m pip config set global.disable-pip-version-check true
 

@@ -45,7 +45,7 @@ python sessions.py start
 python sessions.py list
 ```
 
-The launcher builds the image from this checkout automatically, using Docker's build cache on subsequent starts. Python and a running Docker engine are prerequisites; no Python packages, port configuration, shared settings directory, or display configuration are needed on either Windows or Linux. The image build normalizes shell-script line endings, so Git for Windows line-ending settings do not need to be changed.
+The launcher builds the image from this checkout automatically, using Docker's build cache on subsequent starts. Python and a running Docker engine are prerequisites; no Python packages, port configuration, shared settings directory, or display configuration are needed on either Windows or Linux. The image build normalizes shell-script line endings, so Git for Windows line-ending settings do not need to be changed. If pip on the host is configured with a package index (`PIP_INDEX_URL` or pip's configuration files), the build reuses it for the image's Python packages, which helps on networks that can reach only a mirror. Index URLs that contain credentials are not passed, because Docker records build arguments in the image history.
 
 Each `start` prints a JSON object with its container `id` and a `url` for that session's combined chat and desktop page. Open each complete URL, including its query parameters, in a separate tab. Docker allocates distinct host ports, bound only to `127.0.0.1`, so simultaneous starts do not need fixed-port coordination. The JSON also includes separate chat, desktop-viewer, and VNC access points. Use `--image IMAGE` on `start` to skip building and select a prebuilt image that includes this page support.
 

@@ -3,12 +3,14 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 LABEL = "com.anthropic.computer-use-demo.session"
@@ -79,18 +81,56 @@ def wait_ready(session: Session, timeout: float = 120) -> None:
             raise TimeoutError(f"Desktop session did not become ready: {url}")
 
 
+def configured_pip_index() -> str:
+    """Read pip's merged index setting, also when this Python has no pip module."""
+    commands = [[sys.executable, "-m", "pip"]]
+    commands += [[path] for name in ("pip3", "pip") if (path := shutil.which(name))]
+    for command in commands:
+        try:
+            output = subprocess.run(
+                [*command, "config", "list"],
+                capture_output=True,
+                encoding="utf-8",
+                timeout=30,
+            ).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        settings = dict(
+            line.split("=", 1) for line in output.splitlines() if "=" in line
+        )
+        index = settings.get("install.index-url") or settings.get("global.index-url")
+        if index:
+            return index.strip().strip("'\"")
+    return ""
+
+
+def package_index() -> str | None:
+    """Reuse the host's pip index so builds work where only a mirror is reachable."""
+    index = os.environ.get("PIP_INDEX_URL") or configured_pip_index()
+    if not index:
+        return None
+    parts = urlsplit(index)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    if parts.username or parts.password:
+        print(  # noqa: T201
+            "Not passing the pip index to the image build because its URL contains "
+            "credentials, which Docker would record in the image history.",
+            file=sys.stderr,
+        )
+        return None
+    return index
+
+
 def start_session(image: str | None = None) -> Session:
     """Create one desktop without shared profiles, host files, or host input."""
     if image is None:
+        build = ["docker", "build", "--quiet", "--tag", "computer-use-demo:local"]
+        index = package_index()
+        if index:
+            build.extend(("--build-arg", f"PIP_INDEX_URL={index}"))
         image = subprocess.run(
-            [
-                "docker",
-                "build",
-                "--quiet",
-                "--tag",
-                "computer-use-demo:local",
-                str(Path(__file__).resolve().parent),
-            ],
+            [*build, str(Path(__file__).resolve().parent)],
             check=True,
             stdout=subprocess.PIPE,
             stderr=sys.stderr,

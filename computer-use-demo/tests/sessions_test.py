@@ -78,14 +78,59 @@ def test_default_start_builds_its_own_checkout_from_any_working_directory(
     build = Mock(return_value=Mock(stdout="sha256:built-image\n"))
     docker = Mock(side_effect=["new-desktop", "", bindings()])
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sessions, "package_index", Mock(return_value="https://mirror.test/simple/")
+    )
     monkeypatch.setattr(sessions.subprocess, "run", build)
     monkeypatch.setattr(sessions, "docker", docker)
     monkeypatch.setattr(sessions, "wait_ready", Mock())
 
     sessions.start_session()
 
-    assert Path(build.call_args.args[0][-1]) == Path(sessions.__file__).resolve().parent
+    command = build.call_args.args[0]
+    assert Path(command[-1]) == Path(sessions.__file__).resolve().parent
+    assert command[-3:-1] == [
+        "--build-arg",
+        "PIP_INDEX_URL=https://mirror.test/simple/",
+    ]
     assert docker.call_args_list[0].args[-1] == "sha256:built-image"
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        (
+            "global.index-url='https://mirror.test/simple/'\n",
+            "https://mirror.test/simple/",
+        ),
+        ("global.index-url='https://user:secret@mirror.test/simple/'\n", None),
+        ("", None),
+    ],
+)
+def test_build_reuses_host_pip_index_without_credentials(
+    monkeypatch, configured, expected
+):
+    monkeypatch.delenv("PIP_INDEX_URL", raising=False)
+    monkeypatch.setattr(
+        sessions.subprocess, "run", Mock(return_value=Mock(stdout=configured))
+    )
+
+    assert sessions.package_index() == expected
+
+
+def test_pip_index_falls_back_to_host_pip_when_python_has_no_pip(monkeypatch):
+    monkeypatch.delenv("PIP_INDEX_URL", raising=False)
+    monkeypatch.setattr(sessions.shutil, "which", lambda name: f"/usr/bin/{name}")
+    run = Mock(
+        side_effect=[
+            Mock(stdout=""),
+            Mock(stdout="global.index-url='https://mirror.test/simple/'\n"),
+        ]
+    )
+    monkeypatch.setattr(sessions.subprocess, "run", run)
+
+    assert sessions.package_index() == "https://mirror.test/simple/"
+    assert run.call_args.args[0][0] == "/usr/bin/pip3"
 
 
 @pytest.mark.parametrize("failure", [TimeoutError("not ready"), KeyboardInterrupt()])
