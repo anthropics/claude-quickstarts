@@ -31,7 +31,44 @@ Please use [this form](https://forms.gle/BT1hpBrqDPDUrCqo7) to provide feedback 
 > The Beta API used in this reference implementation is subject to change. Please refer to the [API release notes](https://docs.claude.com/en/release-notes/api) for the most up-to-date information.
 
 > [!IMPORTANT]
-> The components are weakly separated: the agent loop runs in the container being controlled by Claude, can only be used by one session at a time, and must be restarted or reset between sessions if necessary.
+> The components are weakly separated: the agent loop runs in the container being controlled by Claude. Each container can only be used by one session at a time. For concurrent sessions, use a separate container for each session as described below.
+
+## Independent desktop sessions
+
+To run multiple chats without sharing their mouse, keyboard, native applications, or browser profiles, start a separate desktop container for each chat. The optional launcher uses only Python's standard library and Docker, including Docker Desktop in Linux-container mode on Windows.
+
+From this directory, start as many independent sessions as needed:
+
+```console
+python sessions.py start
+python sessions.py start
+python sessions.py list
+```
+
+The launcher builds the image from this checkout automatically, using Docker's build cache on subsequent starts. Python and a running Docker engine are prerequisites; no Python packages, port configuration, shared settings directory, or display configuration are needed on either Windows or Linux.
+
+Each `start` prints a JSON object with its container `id` and a `url` for that session's combined chat and desktop page. Open each complete URL, including its query parameters, in a separate tab. Docker allocates distinct host ports, bound only to `127.0.0.1`, so simultaneous starts do not need fixed-port coordination. The JSON also includes separate chat, desktop-viewer, and VNC access points. Use `--image IMAGE` on `start` to skip building and select a prebuilt image that includes this page support.
+
+If `ANTHROPIC_API_KEY` is set in the launcher's environment, it is passed to the container by environment-variable name, not included in the Docker command arguments or printed JSON. Otherwise, enter a key in that session's chat UI. The launcher does not mount host directories or reuse the shared `~/.anthropic` settings directory. Container files, browser cookies, clipboard, X server, and application state belong to that desktop; they are not the host's desktop or another container's state. API-provider configuration can still be entered in each session's sidebar.
+
+Delete an individual session using its ID:
+
+```console
+python sessions.py stop CONTAINER_ID
+```
+
+Stopping a session deletes its container and all session data; other sessions remain running. A startup readiness failure removes only the newly created container. The launcher refuses to stop containers without its ownership label. Keep one chat per container: opening another chat tab at the same session endpoint does not create another desktop.
+
+Containers provide separate desktops, not a VM-grade security boundary or resource reservation. Do not mount the Docker socket, host display/input devices, personal profiles, or sensitive host files into agent containers. The existing safety guidance above still applies. Running more desktops consumes additional memory and CPU.
+
+Run launcher and combined-page regression tests without starting desktops:
+
+```console
+python -m pytest tests/sessions_test.py
+node --test tests/session_page_test.mjs
+```
+
+For the opt-in two-desktop test, set `COMPUTER_USE_SESSION_IMAGE=computer-use-demo:local` in your shell and run `python -m pytest tests/sessions_live_test.py -v`. It exercises native terminal input, independent pointer positions, Firefox cookies/local storage, screenshots, and stopping one desktop while the other remains responsive. It starts and deletes real containers but makes no model API calls.
 
 ## Tool versions
 
