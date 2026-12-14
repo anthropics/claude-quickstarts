@@ -53,7 +53,9 @@ RUN apt-get update && \
 
 # Take the CA roots listed in the script out of the system's CA store
 COPY ca-store/distrust_ca_roots.sh /tmp/distrust_ca_roots.sh
-RUN bash /tmp/distrust_ca_roots.sh && rm /tmp/distrust_ca_roots.sh
+# Git for Windows can check out shell scripts with CRLF line endings.
+RUN sed -i 's/\r$//' /tmp/distrust_ca_roots.sh && \
+    bash /tmp/distrust_ca_roots.sh && rm /tmp/distrust_ca_roots.sh
 
 # Install noVNC
 RUN git clone --branch v1.5.0 https://github.com/novnc/noVNC.git /opt/noVNC && \
@@ -101,6 +103,7 @@ RUN find $PYENV_ROOT/versions -name cacert.pem -exec ln -sf /etc/ssl/certs/ca-ce
 # setup desktop env & app
 COPY --chown=$USERNAME:$USERNAME image/ $HOME
 COPY --chown=$USERNAME:$USERNAME computer_use_demo/ $HOME/computer_use_demo/
+RUN sed -i 's/\r$//' $HOME/*.sh
 
 ARG DISPLAY_NUM=1
 ARG HEIGHT=768
