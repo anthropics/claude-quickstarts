@@ -18,7 +18,6 @@ from repo import check, close_runtime, finish, from_command_line
 from sandbox import (
     ERA,
     JAIL_BOUND,
-    auto_mode,
     kill_children,
     own_thread,
     scrub_out,
@@ -248,8 +247,7 @@ def write(pr, got, dismissed=()):
     lines += folded
     kinds = [f"{sum(f['status'] == k for f in aside)} {word}" for k, word in ASIDE.items() if any(f["status"] == k for f in aside)]
     counts = "" if folded else f"Set aside, with reasons in report.json: {', '.join(kinds) or 'none'}. "  # the fold lists them
-    unmetered = ", not counting auto mode's checks" if auto_mode() else ""  # the CLI's own are billed apart
-    lines.append(f"_{counts}Silent does not mean safe. A person reviews and merges every fix. Cost ${pr.spent:.2f}{unmetered}._")
+    lines.append(f"_{counts}Silent does not mean safe. A person reviews and merges every fix. Cost ${pr.spent:.2f}._")
     (pr.out / "comment.md").write_text("\n".join(lines) + "\n")
 
     def keep(f):  # a finding as report.json holds it, without our own folders

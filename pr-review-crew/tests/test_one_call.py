@@ -237,3 +237,59 @@ def test_a_command_that_has_ended_is_not_seen_running(tmp_path):
     for _ in range(8):  # the jail's name file stays; it is never taken for a marker
         run_script(sandbox.jailed(pr, "true", str(tmp_path)))
     assert not sandbox.running(sandbox.marks_of(pr, None))
+
+
+def test_a_step_whose_commands_auto_mode_could_not_check_is_not_finished(tmp_path, monkeypatch):
+    """Commands that need auto mode's check are refused when it cannot run, and each result adds one note with how
+    many calls did not run. Only the run's first note says what to do. Its answer still counts. A step stopped by its
+    limits is noted too, and its closing turn, which lists only its own calls, adds no second note. A call that needed
+    a person's approval, and a result with no list at all, as on Managed Agents, leave the step finished."""
+    pytest.importorskip("anthropic")
+    import managed  # noqa: PLC0415
+    import managed_tools as kit  # noqa: PLC0415
+    import pipeline  # noqa: PLC0415
+
+    monkeypatch.setenv("CREW_RUNTIME", "managed")
+    monkeypatch.setattr(sandbox, "grant", lambda *a: 1.0)
+    monkeypatch.setattr(sandbox, "clear_for_cli", lambda *a, **k: None)
+    monkeypatch.setattr(managed, "query_managed", lambda *a: None)
+    answer = {"items": []}
+
+    def refused(*why):
+        return [{"tool_name": "Bash", "tool_use_id": f"t{i}", "tool_input": {}, "auto_mode_unchecked": w} for i, w in enumerate(why)]
+
+    results = {
+        "unchecked": [NS(subtype="success", is_error=True, structured_output=answer,
+                         permission_denials=refused("no_check_in_session", "no_verdict"))],
+        "limit": [NS(subtype="error_max_turns", is_error=True, structured_output=None, result=None,
+                     permission_denials=refused("no_verdict")),
+                  NS(subtype="success", is_error=False, structured_output=answer, permission_denials=[])],
+        "asked": [NS(subtype="success", is_error=True, structured_output=answer, permission_denials=refused("nobody_to_ask"))],
+        "none": [NS(subtype="success", is_error=False, structured_output=answer, permission_denials=[])],
+        "managed": [kit.ResultMessage("sid", structured_output=answer)],
+    }
+    monkeypatch.setattr(sandbox, "stopped_by_limits", lambda result, step: result.structured_output is None)
+
+    async def closing_turn(ask, pr, step, s, result):
+        return await pipeline.one_query(pr, f"{step}:last", "last", s)
+
+    monkeypatch.setattr(sandbox, "closing_turn", closing_turn)
+
+    def run(pr, step, got):
+        async def meter(pr, step, s, stream):
+            return next(got)
+
+        monkeypatch.setattr(sandbox, "meter", meter)
+        assert asyncio.run(pipeline.one_query(pr, step, "go", {"cwd": tmp_path})) == answer
+        return pr.incomplete
+
+    notes = {name: run(NS(incomplete=[]), "find", iter(rs)) for name, rs in results.items()}
+    assert notes["asked"] == notes["none"] == notes["managed"] == []
+    first = (
+        "find (auto mode could not check 2 calls, so they did not run. Run the review again, have any gateway or proxy"
+        " pass auto mode's check through, or set CREW_PERMISSION_MODE=dontAsk)"
+    )
+    assert notes["unchecked"] == [first]
+    assert notes["limit"] == [first.replace("2 calls, so they", "1 call, so it")]
+    pr = NS(incomplete=[first])  # a later step of the same run gives only its count
+    assert run(pr, "fix", iter(results["limit"])) == [first, "fix (auto mode could not check 1 call)"]

@@ -22,6 +22,16 @@ def test_the_cli_notes_no_changed_file_and_never_compacts():
     assert env["CLAUDE_CODE_DISABLE_ATTACHMENTS"] == "1" and env["DISABLE_COMPACT"] == "1"
 
 
+def test_with_the_sandbox_on_the_cli_keeps_its_temp_files_in_tmp(monkeypatch):
+    monkeypatch.setenv("TMPDIR", "/opt/tmpx")  # the jail makes it read-only, so every command would end with an error
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", "/opt/tmpx")
+    env = sandbox.agent_env(NS(sandbox=True), "claude-opus-5-5")
+    assert env["TMPDIR"] == env["CLAUDE_CODE_TMPDIR"] == "/tmp"  # noqa: S108
+    monkeypatch.delenv("CLAUDE_CODE_TMPDIR")
+    assert "CLAUDE_CODE_TMPDIR" not in sandbox.agent_env(NS(sandbox=True), "claude-opus-5-5")
+    assert "TMPDIR" not in sandbox.agent_env(NS(sandbox=False), "claude-opus-5-5")
+
+
 def test_the_cli_loads_code_only_by_absolute_names(tmp_path, monkeypatch):
     monkeypatch.setenv("LD_LIBRARY_PATH", "/usr/local/lib::lib;/opt/lib;lib2")
     monkeypatch.setenv("LD_PRELOAD", "x.so /opt/y.so")

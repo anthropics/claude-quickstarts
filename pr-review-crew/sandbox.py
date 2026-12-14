@@ -24,6 +24,7 @@ import time
 import tomllib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 
 from claude_agent_sdk import HookMatcher
@@ -435,6 +436,23 @@ def env_files(root: Path, most=20_000) -> frozenset[Path]:
     return frozenset(found)
 
 
+def committed_link(pr, path: Path) -> bool:
+    """path is a link that git tracks in the repository under review: the pull request's own, which
+    could lead to any file (a shell, a test's module), so it is never followed to blank that file."""
+    top = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
+    end = path.resolve().name  # a file named as a key file stays blanked wherever the link leads
+    if end.startswith(".env") or end.endswith(".env"):
+        return False
+    if not (top and path.is_symlink() and path.parent.resolve().is_relative_to(top)):
+        return False
+    rel = (path.parent.resolve() / path.name).relative_to(top).as_posix()
+    from repo import git_env  # noqa: PLC0415 - repo imports this module
+
+    got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), "ls-files", "-z", "--", rel],  # noqa: S603, S607 - GIT_SAFETY: --literal-pathspecs
+                         capture_output=True, env=git_env(), check=False)
+    return got.returncode == 0 and bool(got.stdout)  # when git cannot say, the file stays blanked
+
+
 def isolated(pr, argv, workdir: Path, writable=(), readable=(), own=None, tmp=None, home=None, info_fd=None) -> list[str]:
     """argv under bubblewrap: its own processes (so /proc cannot show our key), no network, all
     read-only but workdir and home, an empty /run, and the hidden folders empty. Off only when
@@ -448,7 +466,7 @@ def isolated(pr, argv, workdir: Path, writable=(), readable=(), own=None, tmp=No
     empty.touch()
     roots = (Path(__file__).resolve().parent, Path.cwd(), *([Path(pr.repo).resolve()] if getattr(pr, "repo", None) else []))
     dirs = {d for r in roots for d in (r, *r.parents)}
-    keys = {k.resolve() for d in dirs for k in d.glob(".env*") if k.is_file()}  # may hold the key
+    keys = {k.resolve() for d in dirs for k in d.glob(".env*") if k.is_file() and not committed_link(pr, k)}  # may hold the key
     keys |= {k for r in roots[:1] + roots[2:] for k in env_files(r)}  # and any further down
     git = Path(getattr(pr, "repo", None) or "/nonexistent") / ".git"  # a CI token can sit in its config
     keys |= {git.resolve()} if git.is_file() else set()
@@ -1050,10 +1068,11 @@ def agent_env(pr, model: str) -> dict:
     no file's text in the conversation on its own, past the hook: no note of a file that changed, and no
     compaction, after which it reads files again (a session that outgrows its context window ends
     unfinished). Edit still reads the file before the hook, but only to say whether the edit applies.
-    With these notes off, models also lose the CLI's line on the dollars left, its tips for auto mode and
-    an unused placeholder tool. With the sandbox off, every command runs on this machine anyway, and the
-    CLI keeps the user's home."""
-    home = {"HOME": str(cli_home()), "ZDOTDIR": str(cli_home())} if pr.sandbox else {}
+    With these notes off, models also lose the CLI's tips for auto mode and an unused placeholder tool.
+    With the sandbox off, every command runs on this machine anyway, and the CLI keeps the user's home.
+    With it on, TMPDIR is /tmp: each command also writes a small file there, and in the jail most other temp folders are missing or read-only."""
+    tmp = {"TMPDIR": "/tmp"} | ({"CLAUDE_CODE_TMPDIR": "/tmp"} if "CLAUDE_CODE_TMPDIR" in os.environ else {})  # noqa: S108
+    home = {"HOME": str(cli_home()), "ZDOTDIR": str(cli_home())} | tmp if pr.sandbox else {}
     return load_paths() | home | {
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
@@ -1089,8 +1108,8 @@ def path_refusal(tool: str, given: dict, cwd: str, protected=()) -> str:
             return "a .env file may hold a key, so it stays out of reach"
         return "only files inside this checkout can be read" if bad else ""
     given_path = given.get("file_path") or given.get("notebook_path") or ""
-    path = None if given_path.startswith("~") else relative(given_path, cwd)
-    if path is None:
+    path = None if given_path.startswith("~") or ".." in Path(given_path).parts else relative(given_path, cwd)
+    if path is None:  # ..: a link before it can lead elsewhere than the tool that edits goes
         return "only files inside this checkout can be edited"
     if protected and matches(path, protected):
         return "that path is protected: tests, CI files and project settings stay as they are"
@@ -1394,7 +1413,7 @@ def deny(reason):
 
 def start_step(s, step, dollars):
     """A step's counts start afresh: tool calls, the warning, and what it has spent."""
-    s.update(calls=0, warned=False, step_usd=0.0, dollar_limit=dollars, shells={},  # no command of an earlier call runs on
+    s.update(calls=0, warned=False, step_usd=0.0, dollar_limit=dollars, shells={}, told=None,  # no command of an earlier call runs on
              turn_limit=None if step.endswith(":last") else s["turns"])
 
 
@@ -1412,6 +1431,18 @@ def count_request(s, u):
     size = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
     if size != s.get("request"):  # a new request, not another block of the same one
         s["request"], s["step_usd"] = size, s["step_usd"] + list_price(s["model"], u)
+
+
+def budget_line(spent, most) -> str:
+    """The CLI's own line on a query's dollars, which it stopped sending with its other notes
+    (agent_env): spent, the query's max_budget_usd and what is left, printed as the CLI prints them."""
+    return f"USD budget: ${as_js(spent)}/${as_js(most)}; ${as_js(most - spent)} remaining"
+
+
+def as_js(x) -> str:
+    """A number as JavaScript prints it: 1, not 1.0, and 0.00005, not 5e-05."""
+    text = format(Decimal(repr(float(x))), "f")
+    return text.removesuffix(".0")
 
 
 def warning(s):
@@ -1501,6 +1532,9 @@ async def meter(pr, step, s, stream):
         async for m in stream:
             if type(m).__name__ == "AssistantMessage" and m.usage:
                 count_request(s, m.usage)
+            if type(m).__name__ == "StreamEvent" and m.event.get("type") == "message_delta":  # a reply's end:
+                more = ((m.event.get("usage") or {}).get("output_tokens") or 1) - 1  # its output past the first token
+                s["step_usd"] += list_price(s["model"], {"output_tokens": more})
             if type(m).__name__ == "UserMessage" and isinstance(m.content, list):  # results: those calls ended,
                 for block in m.content:  # one the CLI refused after our hook too, which gets no post hook
                     if k := getattr(block, "tool_use_id", None):
@@ -1881,11 +1915,16 @@ def running(marks) -> bool:
 
 
 def within_limits(pr, s, said, warn):
-    """Past finding's share of the clock a finder's tool calls are refused; once a step, near its
-    turn or dollar limit, a note beside the tool's result asks it to answer soon."""
+    """Past finding's share of the clock a finder's tool calls are refused; once a turn on the Agent SDK,
+    the dollars line goes beside the tool's result; once a step, near its turn or dollar limit, a note
+    there asks it to answer soon."""
     if s.get("finding") and find_time_up(pr):
         return deny(TIME_UP)
-    if note := warning(s) if warn else "":
+    note = warning(s) if warn else ""
+    if s.get("told") != s.get("request") and os.environ.get("CREW_RUNTIME", "sdk") != "managed":
+        s["told"] = s.get("request")  # the dollars line, once a turn, as the CLI sent it after the results
+        note = "\n\n".join(filter(None, [budget_line(s["step_usd"], s["grant"]), note]))
+    if note:
         said = {"hookSpecificOutput": (said.get("hookSpecificOutput") or {"hookEventName": "PreToolUse"})
                 | {"additionalContext": note}}
     return said

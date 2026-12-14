@@ -6,6 +6,7 @@ Read by the classifier step of pipeline.py; the tier picks people, never models.
 from __future__ import annotations
 
 import ast
+import codecs
 import difflib
 import io
 import os
@@ -250,9 +251,12 @@ def logic_unchanged(pr) -> bool:
         old, new = strict(pr.base_dir, path), strict(pr.head_dir, path)
         if not path.endswith(".py") or old is None or new is None:
             return False
+        before, after = old.encode(), new.encode()  # bytes, so that a coding line is read as Python reads it
         if (
-            bare(old) is None
-            or bare(old) != bare(new)
+            before.startswith(codecs.BOM_UTF8) != after.startswith(codecs.BOM_UTF8)  # a shebang after one no longer runs
+            or not (plain_codec(before) and plain_codec(after))
+            or bare(before) is None
+            or bare(before) != bare(after)
             or acted(old) is None
             or acted(old) != acted(new)
         ):
@@ -261,6 +265,22 @@ def logic_unchanged(pr) -> bool:
 
 
 ACTED = re.compile(r"#!|coding[:=]|type:|noqa|pragma|nosec|fmt:|pylint:|mypy:|pyright:|isort:|///")
+
+
+CODING = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+
+
+def plain_codec(data: bytes) -> bool:
+    """No coding line in the first two lines, as Python splits them (a lone carriage return ends one
+    too), or one that names UTF-8, ASCII or Latin-1: any other codec can turn comments into code, or
+    take far longer to decode."""
+    for line in re.split(rb"\r\n|\r|\n", data.removeprefix(codecs.BOM_UTF8), maxsplit=2)[:2]:
+        if named := CODING.match(line):
+            try:
+                return codecs.lookup(named[1].decode("ascii")).name in ("utf-8", "ascii", "iso8859-1")
+            except (LookupError, UnicodeDecodeError):
+                return False
+    return True
 
 
 def acted(source: str) -> list[str] | None:
@@ -272,7 +292,7 @@ def acted(source: str) -> list[str] | None:
         return None
 
 
-def bare(source: str) -> str | None:
+def bare(source: str | bytes) -> str | None:
     """A module's syntax tree as text: comments and layout are never in it."""
     try:
         return ast.dump(ast.parse(source), annotate_fields=False)

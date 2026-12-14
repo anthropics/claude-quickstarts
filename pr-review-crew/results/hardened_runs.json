@@ -1,0 +1,46 @@
+{
+ "what": "Three live runs of the default setup (balanced) in auto mode after the sandbox hardening, on the 58 fresh pull requests with known bugs, with Claude Code's own classifier. The first two ran on claude-agent-sdk 0.2.181 with CLAUDE_CODE_AUTO_MODE_SERVER=0, the first without the line that tells models the dollars left and the second with that line put back. The third ran with the line on claude-agent-sdk 0.2.192, where the classifier's requests count toward each step's dollar limit. The test machines and the API were slower on those days than in auto_run.json, so minutes do not compare. In the third run the API was overloaded, so 14 pull requests stopped on the clock and ran again with a 55 minute clock, and its minutes are left out.",
+ "setup": "balanced",
+ "permission_mode": "auto",
+ "pull_requests": 58,
+ "known_bugs": 73,
+ "runs": [
+  {
+   "dollars_left_line": false,
+   "fixed": 53,
+   "usd_pr_crew": 1.44,
+   "usd_pr_classifier": 0.82,
+   "finder_turns_mean": 28.2,
+   "shell_commands": 3181,
+   "shell_commands_denied_by_auto_mode": 0,
+   "minutes_median": 9.2,
+   "stopped_by_the_clock": 2
+  },
+  {
+   "dollars_left_line": true,
+   "fixed": 54,
+   "usd_pr_crew": 1.13,
+   "usd_pr_classifier": 0.64,
+   "finder_turns_mean": 19.7,
+   "shell_commands": 2462,
+   "shell_commands_denied_by_auto_mode": 0,
+   "minutes_median": 7.9,
+   "stopped_by_the_clock": 3
+  },
+  {
+   "dollars_left_line": true,
+   "claude_agent_sdk": "0.2.192",
+   "fixed": 53,
+   "usd_pr_crew": 1.14,
+   "usd_pr_classifier": 0.8,
+   "finder_turns_mean": 17.3,
+   "shell_commands": 2315,
+   "shell_commands_denied_by_auto_mode": 0,
+   "minutes_median": null,
+   "stopped_by_the_clock": 14,
+   "ran_again_with_a_55_minute_clock": 14,
+   "pull_requests_with_a_step_at_its_dollar_limit": 11,
+   "not_finished_classifier_timed_out": 4
+  }
+ ]
+}

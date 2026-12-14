@@ -890,6 +890,27 @@ async def ask(pr, step, message, s):
     return answer
 
 
+UNCHECKED = ("no_check_in_session", "no_verdict")  # "nobody_to_ask" is a person's approval, not auto mode's check
+UNCHECKED_HELP = (
+    " did not run. Run the review again, have any gateway or proxy pass auto mode's check through,"
+    " or set CREW_PERMISSION_MODE=dontAsk"
+)
+
+
+def note_unchecked(pr, step, result):
+    """A step with calls that auto mode could not check did not finish, since those calls did not run. A command
+    whose check timed out is listed only when no command ran after it. Each result adds one short note, and only
+    the first note says what to do. Results on Managed Agents have no such list."""
+    n = sum(
+        isinstance(d, dict) and d.get("auto_mode_unchecked") in UNCHECKED
+        for d in getattr(result, "permission_denials", None) or ()
+    )
+    if n:
+        told = any(UNCHECKED_HELP in i for i in pr.incomplete)
+        note = f"{step.removesuffix(':last')} (auto mode could not check {n} call{'s' if n > 1 else ''}"
+        pr.incomplete.append(f"{note})" if told else f"{note}, so {'they' if n > 1 else 'it'}{UNCHECKED_HELP})")
+
+
 async def one_query(pr, step, message, s):
     budget = sandbox.grant(pr, step, s, FIND_SHARE)  # within the cap
     sandbox.new_query(s)  # no call of an earlier query of this session starts now
@@ -924,6 +945,7 @@ async def one_query(pr, step, message, s):
             effort=s.get("effort"),
             max_turns=s["turns"],
             max_budget_usd=budget,
+            include_partial_messages=True,  # each reply's end: the dollars line counts the output of every reply but the current one
             output_format={"type": "json_schema", "schema": s["schema"]},  # the answer's shape
             setting_sources=[],  # no settings or CLAUDE.md from the pull request's checkout
             settings=s.get("settings"),
@@ -932,8 +954,11 @@ async def one_query(pr, step, message, s):
             env=sandbox.agent_env(pr, s["model"]) | shell,
             stderr=pr.log,
         )
+        line = sandbox.budget_line(0, budget)  # the CLI's line on the dollars, where it sat: after the message
+        message = f"{message}\n\n{line}" if isinstance(message, str) else [*message, {"type": "text", "text": line}]
         stream = query(prompt=repo.as_stream(message), options=options)
     result = await sandbox.meter(pr, step, s, stream)
+    note_unchecked(pr, step, result)  # its answer still counts
     if result.structured_output is None and sandbox.stopped_by_limits(result, step):
         return await sandbox.closing_turn(
             ask, pr, step, s, result
@@ -1108,7 +1133,7 @@ def worksheet(setup="balanced", results="results/final_test.json", **yours):
 # The command line
 # It exits 1 on a finding at or over the score line, 0 on none, 2 when stopped and 3 at the cap.
 def main(argv=None):
-    load_dotenv()  # ANTHROPIC_API_KEY from a .env file
+    load_dotenv(Path(__file__).resolve().parent / ".env")  # ANTHROPIC_API_KEY from the .env beside this file only
     return report.command_line(argv, review_pr, SETUPS)
 
 

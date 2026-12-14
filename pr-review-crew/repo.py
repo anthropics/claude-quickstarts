@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,21 @@ DRIVERS = {
     "cpp": "c h cc cpp hpp",
     "perl": "pl",
 }
+
+
+def open_up(top: Path) -> None:
+    """Gives each real folder under top, top first, the owner's read, write and search bits, never
+    through a link, so that rmtree can remove what a test left."""
+    todo = [str(top)]
+    while todo:
+        here = todo.pop()
+        if os.path.islink(here) or not os.path.isdir(here):
+            continue
+        try:
+            os.chmod(here, stat.S_IMODE(os.lstat(here).st_mode) | stat.S_IRWXU)
+            todo += [e.path for e in os.scandir(here) if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
 
 
 def checked_ref(ref: str) -> str:
@@ -213,7 +229,7 @@ class Config:
 def read_config(repo: Path, base: str, test: str = "") -> Config:
     """[project] and [paths] of crew.toml at base; --test wins over its test command."""
     try:
-        data = tomllib.loads(git(repo, "show", f"{checked_ref(base)}:crew.toml"))
+        data = tomllib.loads(git(repo, "cat-file", "blob", f"{checked_ref(base)}:crew.toml"))  # never a path
     except subprocess.CalledProcessError:
         data = {}
     project, paths = data.get("project", {}), data.get("paths", {})
@@ -239,7 +255,7 @@ def project_rules(repo: Path, base: str, names: str, cap: int = 8000) -> str:
     texts = []
     for one in names.splitlines():
         try:
-            text = git(repo, "show", f"{checked_ref(base)}:{one.strip()}")
+            text = git(repo, "cat-file", "blob", f"{checked_ref(base)}:{one.strip()}")
         except subprocess.CalledProcessError:
             continue
         texts.append(text if not texts and "\n" not in names.strip() else f"{one}:\n{text}")
@@ -387,6 +403,11 @@ def start(repo, base, head, out=None, test="", cap=8.0, minutes=25, sandbox=True
     pr.body, pr.rules = body, project_rules(repo, settings or base, config.rules)
     work = out / "work"
     shutil.rmtree(work, ignore_errors=True)  # a rerun into the same folder starts clean
+    if os.path.lexists(work):  # a test can leave folders without the owner's bits
+        open_up(work)
+        shutil.rmtree(work, ignore_errors=True)
+    if os.path.lexists(work):
+        raise RuntimeError(f"{work} holds files an earlier run left that could not be removed: remove it and run again")
     pr.head_dir, pr.base_dir = export(repo, head, work / "head"), export(repo, merge_base, work / "base")
     pr.work_dir = export(repo, head, work / "hunter")
     pr.skip_reason = (
