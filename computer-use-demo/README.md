@@ -35,6 +35,9 @@ Please use [this form](https://forms.gle/BT1hpBrqDPDUrCqo7) to provide feedback 
 
 ## Independent desktop sessions
 
+> [!WARNING]
+> These sessions provide separate desktops for trusted workloads, not security isolation between sessions. Containers share Docker networking by default, and the demo's VNC server does not require a password. Loopback-only published ports do not prevent access from other local processes or necessarily from other containers. Do not use this launcher when one session must be prevented from accessing or controlling another.
+
 To run multiple chats without sharing their mouse, keyboard, native applications, or browser profiles, start a separate desktop container for each chat. The optional launcher uses only Python's standard library and Docker, including Docker Desktop in Linux-container mode on Windows.
 
 From this directory, start as many independent sessions as needed:
