@@ -58,7 +58,7 @@ export async function listAgents(opts: { limit?: number; name_contains?: string 
 }
 
 export async function getAgent(agent_id: string) {
-  return await client.beta.agents.retrieve(agent_id);
+  return client.beta.agents.retrieve(agent_id);
 }
 
 export async function createSession(agent_id: string, title?: string) {
