@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -11,35 +12,61 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 LABEL = "com.anthropic.computer-use-demo.session"
-PORTS = (8080, 8501, 6080, 5900)
+HOST_LABEL = "com.anthropic.computer-use-demo.session-host"
+# Authenticating gateway ports for the page, chat, and desktop viewer.
+PAGE, CHAT, DESKTOP = PORTS = (9080, 9501, 7080)
 
 
 @dataclass(frozen=True)
 class Session:
-    """A container-owned desktop and its loopback-only access points."""
+    """A container-owned desktop and its token-protected loopback access points.
+
+    The URLs contain the session's secret; treat them like a password.
+    """
 
     id: str
     url: str
     chat_url: str
     desktop_url: str
-    vnc_address: str
 
 
-def docker(*args: str) -> str:
+def docker(*args: str, env: dict[str, str] | None = None) -> str:
     """Run Docker without a shell and propagate failures."""
     return subprocess.run(
-        ["docker", *args], check=True, capture_output=True, encoding="utf-8"
+        ["docker", *args], check=True, capture_output=True, encoding="utf-8", env=env
     ).stdout.strip()
 
 
-def describe_session(container_id: str) -> Session:
-    """Resolve Docker-assigned ports without reading container credentials."""
-    bindings = json.loads(
-        docker("inspect", "--format", "{{json .NetworkSettings.Ports}}", container_id)
+def session_token(container_id: str) -> str:
+    """Read the session secret from the container this host user owns."""
+    environment = json.loads(
+        docker("inspect", "--format", "{{json .Config.Env}}", container_id)
     )
+    for entry in environment:
+        name, _, value = entry.partition("=")
+        if name == "SESSION_TOKEN" and value:
+            return value
+    raise RuntimeError("Session has no access token")
+
+
+def describe_session(container_id: str, token: str | None = None) -> Session:
+    """Resolve Docker-assigned ports and this session's own hostname."""
+    bindings, host = json.loads(
+        docker(
+            "inspect",
+            "--format",
+            '[{{json .NetworkSettings.Ports}}, {{json (index .Config.Labels "'
+            + HOST_LABEL
+            + '")}}]',
+            container_id,
+        )
+    )
+    if not isinstance(host, str) or not host.endswith(".localhost"):
+        raise RuntimeError("Session has no dedicated hostname")
+    token = token or session_token(container_id)
     ports: dict[int, int] = {}
     for port in PORTS:
         published = bindings.get(f"{port}/tcp")
@@ -49,29 +76,39 @@ def describe_session(container_id: str) -> Session:
         if binding["HostIp"] != "127.0.0.1":
             raise RuntimeError(f"Port {port} is not bound exclusively to loopback")
         ports[port] = int(binding["HostPort"])
+    # Each session has its own hostname so browsers keep its cookie from others.
     return Session(
         id=container_id,
         url=(
-            f"http://127.0.0.1:{ports[8080]}/"
-            f"?streamlit_port={ports[8501]}&vnc_port={ports[6080]}"
+            f"http://{host}:{ports[PAGE]}/?streamlit_port={ports[CHAT]}"
+            f"&vnc_port={ports[DESKTOP]}&session_token={token}"
         ),
-        chat_url=f"http://127.0.0.1:{ports[8501]}",
-        desktop_url=f"http://127.0.0.1:{ports[6080]}/vnc.html",
-        vnc_address=f"127.0.0.1:{ports[5900]}",
+        chat_url=f"http://{host}:{ports[CHAT]}/?session_token={token}",
+        desktop_url=f"http://{host}:{ports[DESKTOP]}/vnc.html?session_token={token}",
     )
+
+
+def loopback(url: str) -> str:
+    """Address a session URL by IP, as not every resolver maps *.localhost."""
+    parts = urlsplit(url)
+    return f"http://127.0.0.1:{parts.port}{parts.path}"
 
 
 def wait_ready(session: Session, timeout: float = 120) -> None:
     """Wait for the page, chat server, and desktop viewer before returning."""
+    token = dict(item.split("=", 1) for item in urlsplit(session.url).query.split("&"))[
+        "session_token"
+    ]
     deadline = time.monotonic() + timeout
     for url in (
-        session.url,
-        session.chat_url + "/_stcore/health",
-        session.desktop_url,
+        loopback(session.url),
+        loopback(session.chat_url) + "_stcore/health",
+        loopback(session.desktop_url),
     ):
+        request = Request(url, headers={"Authorization": f"Bearer {token}"})
         while time.monotonic() < deadline:
             try:
-                with urlopen(url, timeout=2) as response:
+                with urlopen(request, timeout=2) as response:
                     if response.status == 200:
                         break
             except (URLError, OSError):
@@ -136,16 +173,29 @@ def start_session(image: str | None = None) -> Session:
             stderr=sys.stderr,
             text=True,
         ).stdout.strip()
-    args = ["create", "--rm", "--label", f"{LABEL}=1"]
+    token = secrets.token_urlsafe(32)
+    # Browsers send a host's cookies to every port, so the hostname must be as
+    # unguessable as the token to keep another session's page from targeting it.
+    host = f"s{secrets.token_hex(16)}.localhost"
+    args = [
+        "create",
+        "--rm",
+        "--label",
+        f"{LABEL}=1",
+        "--label",
+        f"{HOST_LABEL}={host}",
+    ]
     for port in PORTS:
         args.extend(("--publish", f"127.0.0.1::{port}"))
+    # Pass secrets by name so they do not appear in process arguments.
+    args.extend(("--env", "SESSION_TOKEN"))
     if "ANTHROPIC_API_KEY" in os.environ:
         args.extend(("--env", "ANTHROPIC_API_KEY"))
-    container_id = docker(*args, image)
+    container_id = docker(*args, image, env={**os.environ, "SESSION_TOKEN": token})
     ready = False
     try:
         docker("start", container_id)
-        session = describe_session(container_id)
+        session = describe_session(container_id, token)
         wait_ready(session)
         ready = True
         return session

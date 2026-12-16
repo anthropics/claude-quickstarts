@@ -36,7 +36,7 @@ Please use [this form](https://forms.gle/BT1hpBrqDPDUrCqo7) to provide feedback 
 ## Independent desktop sessions
 
 > [!WARNING]
-> These sessions provide separate desktops for trusted workloads, not security isolation between sessions. Containers share Docker networking by default, and the demo's VNC server does not require a password. Loopback-only published ports do not prevent access from other local processes or necessarily from other containers. Do not use this launcher when one session must be prevented from accessing or controlling another.
+> Each session's chat, page, and desktop viewer require that session's own random access token, so an agent in one session cannot view or control another session over the network. The sessions still share the host's kernel and Docker engine: this is container isolation, not a VM boundary, and it does not protect sessions from a container escape or from host users who can run Docker. Treat the printed URLs like passwords.
 
 To run multiple chats without sharing their mouse, keyboard, native applications, or browser profiles, start a separate desktop container for each chat. The optional launcher uses only Python's standard library and Docker, including Docker Desktop in Linux-container mode on Windows.
 
@@ -50,7 +50,7 @@ python sessions.py list
 
 The launcher builds the image from this checkout automatically, using Docker's build cache on subsequent starts. Python and a running Docker engine are prerequisites; no Python packages, port configuration, shared settings directory, or display configuration are needed on either Windows or Linux. The image build normalizes shell-script line endings, so Git for Windows line-ending settings do not need to be changed. If pip on the host is configured with a package index (`PIP_INDEX_URL` or pip's configuration files), the build reuses it for the image's Python packages, which helps on networks that can reach only a mirror. Index URLs that contain credentials are not passed, because Docker records build arguments in the image history.
 
-Each `start` prints a JSON object with its container `id` and a `url` for that session's combined chat and desktop page. Open each complete URL, including its query parameters, in a separate tab. Docker allocates distinct host ports, bound only to `127.0.0.1`, so simultaneous starts do not need fixed-port coordination. The JSON also includes separate chat, desktop-viewer, and VNC access points. Use `--image IMAGE` on `start` to skip building and select a prebuilt image that includes this page support.
+Each `start` prints a JSON object with its container `id` and a `url` for that session's combined chat and desktop page. Open each complete URL, including its query parameters, in a separate tab of Chrome, Edge, or Firefox. Docker allocates distinct host ports, bound only to `127.0.0.1`, so simultaneous starts do not need fixed-port coordination. The JSON also includes separate chat and desktop-viewer URLs. Use `--image IMAGE` on `start` to skip building and select a prebuilt image that includes this page support.
 
 If `ANTHROPIC_API_KEY` is set in the launcher's environment, it is passed to the container by environment-variable name, not included in the Docker command arguments or printed JSON. Otherwise, enter a key in that session's chat UI. The launcher does not mount host directories or reuse the shared `~/.anthropic` settings directory. Container files, browser cookies, clipboard, X server, and application state belong to that desktop; they are not the host's desktop or another container's state. API-provider configuration can still be entered in each session's sidebar.
 
@@ -60,18 +60,20 @@ Delete an individual session using its ID:
 python sessions.py stop CONTAINER_ID
 ```
 
+Each session gets a random access token and its own unguessable `*.localhost` hostname, which these browsers resolve to `127.0.0.1`. Inside the container, the chat, page, desktop viewer, and VNC servers listen only on the container's loopback; a small gateway in front of them (`image/session_gateway.py`) is the only listener reachable from the host or other containers, and it refuses requests without the session's token. On first visit, the gateway exchanges the token in the URL for an HTTP-only cookie and removes it from the address bar. Because cookies are scoped to a hostname but not a port, the per-session hostname keeps the browser from sending one session's cookie to another session, whose agent could otherwise read it. Raw VNC is not published; use the desktop viewer URL. `list` reads each session's token from its container, so anyone who can run Docker commands on the host can open the sessions.
+
 Stopping a session deletes its container and all session data; other sessions remain running. A startup readiness failure removes only the newly created container. The launcher refuses to stop containers without its ownership label. Keep one chat per container: opening another chat tab at the same session endpoint does not create another desktop.
 
-Containers provide separate desktops, not a VM-grade security boundary or resource reservation. Do not mount the Docker socket, host display/input devices, personal profiles, or sensitive host files into agent containers. The existing safety guidance above still applies. Running more desktops consumes additional memory and CPU.
+Containers do not provide a VM-grade security boundary or resource reservation. Do not mount the Docker socket, host display/input devices, personal profiles, or sensitive host files into agent containers. The existing safety guidance above still applies. Running more desktops consumes additional memory and CPU.
 
 Run launcher and combined-page regression tests without starting desktops:
 
 ```console
-python -m pytest tests/sessions_test.py
+python -m pytest tests/sessions_test.py tests/session_gateway_test.py
 node --test tests/session_page_test.mjs
 ```
 
-For the opt-in two-desktop test, set `COMPUTER_USE_SESSION_IMAGE=computer-use-demo:local` in your shell and run `python -m pytest tests/sessions_live_test.py -v`. It exercises native terminal input, independent pointer positions, Firefox cookies/local storage, screenshots, and stopping one desktop while the other remains responsive. It starts and deletes real containers but makes no model API calls.
+For the opt-in two-desktop test, set `COMPUTER_USE_SESSION_IMAGE=computer-use-demo:local` in your shell and run `python -m pytest tests/sessions_live_test.py -v`. It exercises native terminal input, independent pointer positions, Firefox cookies/local storage, screenshots, and stopping one desktop while the other remains responsive. It also has each desktop's agent user try to reach the other desktop directly, through its gateway, and through the host's published ports, and requires every attempt to be refused. It starts and deletes real containers but makes no model API calls.
 
 ## Tool versions
 

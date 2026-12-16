@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -27,27 +28,33 @@ def test_docker_output_uses_utf8_on_windows_too(monkeypatch):
     assert sessions.docker("version") == "desktop \u2014 \u2713"
 
 
-def bindings(offset: int = 0) -> str:
+def bindings(offset: int = 0, host: str = "s1.localhost") -> str:
     return json.dumps(
-        {
-            f"{port}/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port + offset)}]
-            for port in sessions.PORTS
-        }
+        [
+            {
+                f"{port}/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port + offset)}]
+                for port in sessions.PORTS
+            },
+            host,
+        ]
     )
 
 
 def test_independent_desktops_do_not_share_ports_files_or_credentials(monkeypatch):
     create_calls = []
+    tokens = []
     active = ""
 
-    def docker(*args):
+    def docker(*args, env=None):
         nonlocal active
         if args[0] == "create":
             create_calls.append(args)
+            tokens.append(env["SESSION_TOKEN"])
             active = f"desktop-{len(create_calls)}"
             return active
         if args[0] == "inspect":
-            return bindings(10000 * int(active[-1]))
+            host = create_calls[-1][create_calls[-1].index("--label", 3) + 1]
+            return bindings(10000 * int(active[-1]), host.split("=", 1)[1])
         return ""
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-real-api-key")
@@ -57,16 +64,22 @@ def test_independent_desktops_do_not_share_ports_files_or_credentials(monkeypatc
     first = sessions.start_session("demo:local")
     second = sessions.start_session("demo:local")
 
-    assert (first.id, second.id, first.url, second.url) == (
-        "desktop-1",
-        "desktop-2",
-        "http://127.0.0.1:18080/?streamlit_port=18501&vnc_port=16080",
-        "http://127.0.0.1:28080/?streamlit_port=28501&vnc_port=26080",
-    )
+    pages = [urlsplit(session.url) for session in (first, second)]
+    assert (first.id, second.id) == ("desktop-1", "desktop-2")
+    assert [(page.port, page.query) for page in pages] == [
+        (19080, f"streamlit_port=19501&vnc_port=17080&session_token={tokens[0]}"),
+        (29080, f"streamlit_port=29501&vnc_port=27080&session_token={tokens[1]}"),
+    ]
+    hosts = [page.hostname for page in pages]
+    assert hosts[0] != hosts[1] and all(host.endswith(".localhost") for host in hosts)
+    assert tokens[0] != tokens[1] and min(map(len, tokens)) >= 32
     for args in create_calls:
         assert "--volume" not in args and "-v" not in args
         assert "--env" in args and "ANTHROPIC_API_KEY" in args
         assert "not-a-real-api-key" not in args
+        # The secret is passed through the environment, not the command line.
+        assert "SESSION_TOKEN" in args
+        assert not any(token in " ".join(args) for token in tokens)
         assert [
             args[index + 1] for index, value in enumerate(args) if value == "--publish"
         ] == [f"127.0.0.1::{port}" for port in sessions.PORTS]
