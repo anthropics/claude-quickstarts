@@ -37,3 +37,6 @@ This file tracks all modifications made to files derived from or inspired by Mic
 - **Nature of Changes**:
   - Removed the `temperature` argument from the `find` action's `messages.create()` call. The `anthropic` SDK 1.0 and later no longer accepts it, and the resulting `TypeError` was swallowed, so `find` always fell back to plain text search.
   - Moved the `find` action's model from the retired `claude-3-5-sonnet-20241022`, which returns 404, to `claude-sonnet-5-5`. That error was swallowed the same way.
+- **Date Modified**: 11/29/26
+- **Nature of Changes**:
+  - `_navigate` now rejects `file://` URLs with a `ToolError` instead of loading them, so local files cannot flow back into the model's context. `http://`, `https://` and `about:` URLs are unchanged.
