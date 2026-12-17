@@ -9,7 +9,8 @@
 #   - its id and private key as secrets CREW_APP_ID and CREW_APP_KEY of an environment "crew-gate" whose deployment
 #     branches are the default branch only, and its slug as the repository variable CREW_APP_SLUG;
 #   - [review] gate = "app" in crew.toml, so the Actions jobs only ask for reviewers;
-#   - in branch protection or a ruleset, the required check "review-crew / people" with your App as its source;
+#   - in branch protection or a ruleset, the required check "review-crew / people" with your App as its source,
+#     and branches required to be up to date, since the count comes from GitHub's list of changed files;
 #   - the crew's requirements pinned with hashes, and these actions pinned by commit, since this job holds the App's
 #     key and token.
 # Known limits: who wrote a commit comes from its email address, so a writer can pass as someone else; GitHub lists

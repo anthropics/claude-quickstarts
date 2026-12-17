@@ -14,7 +14,7 @@ from pathlib import Path
 
 import checks
 import repo
-from sandbox import GIT_SAFETY, fresh_copy, inside, private
+from sandbox import GIT_SAFETY, fresh_copy, inside, own_folder, private
 
 ANSWER = repo.schema(
     items=repo.schema(
@@ -31,7 +31,7 @@ ANSWER = repo.schema(
 SHA = re.compile(r"[0-9a-f]{7,40}")
 NAME = "one_session"  # the session's name: its own folder, and its step in the costs
 # git reads only our settings and our attributes; the session's objects are only data to it
-READ = [*GIT_SAFETY, "-c", f"core.attributesFile={os.devnull}"]
+READ = [*GIT_SAFETY, "-c", f"core.attributesFile={os.devnull}", "-c", "safe.bareRepository=explicit"]
 
 
 def git(cwd: Path, *argv, env=None) -> subprocess.CompletedProcess:
@@ -47,27 +47,37 @@ def git(cwd: Path, *argv, env=None) -> subprocess.CompletedProcess:
 
 def start(pr) -> str:
     """The session's folder becomes a repository with one commit, the pull request, made before
-    the session starts. Returns that commit's id."""
+    the session starts. Returns that commit's id. With the jail, the repository's own folder is
+    kept outside the session's folder (pr.repository), and the jail shows it there as .git: the
+    session commits as usual, while the CLI, which runs on this machine in that folder, finds no
+    repository there, so none of the settings the session could write into it runs outside the jail."""
     root = Path(pr.work_dir)
-    git(root, "init", "-q", "-b", "pr")
-    (root / ".git" / "info").mkdir(parents=True, exist_ok=True)
-    (root / ".git" / "info" / "exclude").write_text(".crew/\n")
-    with (root / ".git" / "config").open("a") as config:  # the session's commits need a name
+    kept = own_folder(pr, f"{NAME}-git") if getattr(pr, "sandbox", True) else root / ".git"
+    git(private(), "init", "-q", "--bare", "-b", "pr", str(kept))
+    (root / ".git").mkdir(exist_ok=True)  # where the jail shows it: an empty folder on this machine
+    here = {"GIT_DIR": str(kept), "GIT_WORK_TREE": str(root)}
+    git(root, "config", "core.bare", "false", env=here)
+    (kept / "info").mkdir(exist_ok=True)
+    (kept / "info" / "exclude").write_text(".crew/\n")
+    with (kept / "config").open("a") as config:  # the session's commits need a name
         config.write("[user]\n\tname = crew\n\temail = crew@localhost\n")
-    git(root, "add", "-A")
-    listed = git(root, "ls-files", "-z", "-o", "-i", "--exclude-standard").stdout.split(b"\0")
+    git(root, "add", "-A", env=here)
+    listed = git(root, "ls-files", "-z", "-o", "-i", "--exclude-standard", env=here).stdout.split(b"\0")
     tracked = [n.decode("utf-8", "surrogateescape") for n in listed if n]
     tracked = [n for n in tracked if not n.startswith(".crew/")]  # the pull request's own files
     if tracked:  # files the pull request tracks though its .gitignore lists them
-        git(root, "add", "-f", "--", *tracked)
-    git(root, "commit", "-q", "--no-verify", "-m", "the pull request")
-    return git(root, "rev-parse", "HEAD").stdout.decode().strip()
+        git(root, "add", "-f", "--", *tracked, env=here)
+    git(root, "commit", "-q", "--no-verify", "-m", "the pull request", env=here)
+    pr.repository = kept
+    return git(root, "rev-parse", "HEAD", env=here).stdout.decode().strip()
 
 
 def objects(pr) -> Path | None:
-    """The session's git objects, or None when its .git is a link, points elsewhere, or holds
-    anything but folders and plain files among its objects (a link or a pipe)."""
-    found = Path(pr.work_dir) / ".git" / "objects"
+    """The session's git objects, or None when its repository is a link, points elsewhere, or
+    holds anything but folders and plain files among its objects (a link or a pipe)."""
+    if not pr.repository:
+        return None
+    found = Path(pr.repository) / "objects"
     if found.parent.is_symlink() or not found.parent.is_dir() or found.is_symlink():
         return None
     if not found.is_dir() or (found / "info" / "alternates").exists():
@@ -133,7 +143,7 @@ def full_id(pr, sha) -> str:
 def in_the_pr(pr, run, sha: str) -> list[str]:
     """The files the commit changed that the pull request has. A file it added is no part of a
     fix (the fix rule leaves new files out), so a test it wrote never blocks a later commit."""
-    names = run("diff-tree", "-r", "-z", "--name-only", "--no-renames", f"{sha}^", sha)
+    names = run("diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", f"{sha}^", sha)
     files = [n for n in names.stdout.decode("utf-8", "surrogateescape").split("\0") if n]
     return [n for n in files if has(Path(pr.head_dir), n)]
 

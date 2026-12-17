@@ -18,7 +18,7 @@ These are means over runs on 98 fresh pull requests from public Python projects,
 
 The plain Fable session fixed a few more known bugs than the default, but Fable's model calls are kept at least 30 days, so it isn't the default.
 
-These runs used dontAsk mode. One run of the default in auto mode matched them, and where Claude Code runs its own classifier, that classifier added about \$0.74 a pull request outside the caps; where the server checks, it's free ([results/auto_run.json](results/auto_run.json)).
+These runs used dontAsk mode. One run of the default in auto mode matched them, and where Claude Code runs its own classifier, that classifier added about \$0.74 a pull request; where the server checks, it's free ([results/auto_run.json](results/auto_run.json)).
 
 ## Setup
 
@@ -69,7 +69,7 @@ The crew runs pytest only. It reads its settings from the base branch, so a pull
 
 The crew never merges and never pushes to the author's branch. Commands can still read files your user can read, so run it on a machine or CI runner with no secrets in files.
 
-The crew runs in auto mode. Where Claude Code checks commands with its own classifier, instead of on the server, those requests are billed and are not in the comment's cost or the caps.
+The crew runs in auto mode. Where Claude Code checks commands with its own classifier, instead of on the server, those requests are billed and count toward the comment's cost and the caps, so a step can reach its limit sooner. If a gateway or proxy between the crew and the API drops auto mode's check, Claude Code can refuse the commands that need the check, and the crew then reports the run as not finished. Have it [pass the check through](https://code.claude.com/docs/en/auto-mode-classifier-billing#make-the-session-eligible), or set `CREW_PERMISSION_MODE=dontAsk`.
 
 ## Run it in CI
 

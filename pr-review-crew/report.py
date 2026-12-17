@@ -15,7 +15,15 @@ import land
 import triage
 from checks import put_together, together_is_current
 from repo import check, close_runtime, finish, from_command_line
-from sandbox import ERA, auto_mode, scrub_out, shown, stop_children
+from sandbox import (
+    ERA,
+    JAIL_BOUND,
+    kill_children,
+    own_thread,
+    scrub_out,
+    shown,
+    stop_children,
+)
 
 
 # The comment for the pull request, and report.json for tools
@@ -239,8 +247,7 @@ def write(pr, got, dismissed=()):
     lines += folded
     kinds = [f"{sum(f['status'] == k for f in aside)} {word}" for k, word in ASIDE.items() if any(f["status"] == k for f in aside)]
     counts = "" if folded else f"Set aside, with reasons in report.json: {', '.join(kinds) or 'none'}. "  # the fold lists them
-    unmetered = ", not counting auto mode's checks" if auto_mode() else ""  # the CLI's own are billed apart
-    lines.append(f"_{counts}Silent does not mean safe. A person reviews and merges every fix. Cost ${pr.spent:.2f}{unmetered}._")
+    lines.append(f"_{counts}Silent does not mean safe. A person reviews and merges every fix. Cost ${pr.spent:.2f}._")
     (pr.out / "comment.md").write_text("\n".join(lines) + "\n")
 
     def keep(f):  # a finding as report.json holds it, without our own folders
@@ -263,17 +270,26 @@ async def within_minutes(pr, work):
     try:
         return await asyncio.wait_for(work, pr.minutes * 60)
     except TimeoutError:
-        stop_children(pr)  # a hung test cannot hold the run past its clock, nor start another
-        for call in list(pr.calls):  # nor a model call running beside the work (its cost is still counted)
+        jails = await own_thread(kill_children, pr)  # a hung test cannot hold the run past its clock, nor start another
+        calls = list(pr.calls)
+        for call in calls:  # nor a model call running beside the work (its cost is still counted)
             call.cancel()
+        if not await own_thread(stop_children, pr, jails):
+            pr.incomplete.append("a test's jail did not end, so the fixes were not put together")
+        if calls and (await asyncio.wait(calls, timeout=3 * JAIL_BOUND))[1]:  # their ask() ends their jails
+            pr.stuck = True
+            pr.incomplete.append("a model call did not end after the clock, so the fixes were not put together")
         era = ERA.set((id(pr), pr.era))  # what follows here may still run tests
         pr.incomplete.append(f"stopped: past {pr.minutes} minutes; a person takes over")
         fixing = earlier.carried_first(f for f in pr.findings.values() if f.get("fix"))
         try:
             current = pr.together is not None and together_is_current(pr, pr.together)
-            got = pr.together if current else await asyncio.wait_for(put_together(pr, fixing), 120)
+            if getattr(pr, "stuck", False):  # a jail or a call that did not end may still write a copy
+                got = None
+            else:
+                got = pr.together if current else await asyncio.wait_for(put_together(pr, fixing), 120)
         except TimeoutError:
-            stop_children(pr)
+            await own_thread(stop_children, pr)
             got = None
         ERA.reset(era)
         return write(pr, got)

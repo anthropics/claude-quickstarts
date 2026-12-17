@@ -7,6 +7,7 @@ scores and fixes them, tests the fixes together, and writes one comment. A perso
 # Settings: the default setup names each step's model and effort, and the dollar cap
 import asyncio
 import os
+from pathlib import Path
 
 from claude_agent_sdk import ClaudeAgentOptions, HookMatcher, query
 from dotenv import load_dotenv
@@ -194,7 +195,7 @@ async def join(pr, sessions):
             spec["model"],
             PROMPTS["join"],
             [],
-            pr.work_dir,
+            sandbox.no_files(),  # no tools: an empty folder, never a copy
             repo.GROUPS,
             effort=spec["effort"],
             **room(spec, 0.1, 2, SONNET, "low"),
@@ -374,7 +375,7 @@ async def crosscheck(pr, step, claim, test, output, spec):
         spec["model"],
         PROMPTS["crosscheck"],
         [],
-        pr.work_dir,
+        sandbox.no_files(),  # no tools: an empty folder, never a copy
         repo.CHECKED,
         effort=spec["effort"],
         **room(spec, 0.1, 2, SONNET, "low"),
@@ -693,7 +694,11 @@ async def repair(pr, sessions):
         partial = (
             bool(f.get("leftover")) and f["fix"].get("status") == "fixed"
         )  # extend the fix it has
-        tree = await asyncio.to_thread(checks.repair_copy, pr, f, partial)
+        try:
+            tree = await asyncio.to_thread(checks.repair_copy, pr, f, partial)
+        except OSError as error:  # a proof path that leads outside the copy: no repair
+            pr.log(f"fix:{f['ref']}:repair: {sandbox.shown(str(error), 200)}")
+            continue
         s.update(
             cwd=tree,
             model=spec["model"],
@@ -741,7 +746,7 @@ async def classify(pr):
             spec["model"],
             PROMPTS["triage"],
             [],
-            pr.work_dir,
+            sandbox.no_files(),  # no tools: an empty folder, never a copy
             RISK,
             effort=spec["effort"],
             **room(spec, 0.2, 2, HAIKU, "low"),
@@ -827,7 +832,10 @@ async def review_pr(pr):
                     got = pr.together = await checks.put_together(pr, fixing)
     except Stopped as stop:
         pr.incomplete.append(str(stop))
-    await head
+    try:
+        await head
+    except Stopped as stop:  # the suite's run on the pull request was the one whose jail did not end
+        pr.incomplete.append(str(stop))
     await classified
     if pr.suite_ran_nothing:  # silence would mean nothing: the project's tests ran no test
         pr.incomplete.append(pr.suite_ran_nothing)
@@ -871,8 +879,45 @@ def patcher_room(pr):
 # ask(): every step is one query() on the Agent SDK; what it costs counts against the cap
 async def ask(pr, step, message, s):
     """One query in session s: a new session when s["id"] is None, else that session resumed.
-    Returns the step's structured answer, or {} when it gave none."""
+    Returns the step's structured answer, or {} when it gave none. However it ends, it returns or
+    raises only once no command of it runs in the session's folder, which our code reads next."""
+    try:
+        answer = await one_query(pr, step, message, s)
+    finally:
+        ended = await sandbox.own_thread(sandbox.commands_ended, pr, s)
+    if not ended:
+        raise Stopped(f"a command's jail did not end after {step}, so this step stops")
+    return answer
+
+
+UNCHECKED = ("no_check_in_session", "no_verdict")  # "nobody_to_ask" is a person's approval, not auto mode's check
+UNCHECKED_HELP = (
+    " did not run. Run the review again, have any gateway or proxy pass auto mode's check through,"
+    " or set CREW_PERMISSION_MODE=dontAsk"
+)
+
+
+def note_unchecked(pr, step, result):
+    """A step with calls that auto mode could not check did not finish, since those calls did not run. A command
+    whose check timed out is listed only when no command ran after it. Each result adds one short note, and only
+    the first note says what to do. Results on Managed Agents have no such list."""
+    n = sum(
+        isinstance(d, dict) and d.get("auto_mode_unchecked") in UNCHECKED
+        for d in getattr(result, "permission_denials", None) or ()
+    )
+    if n:
+        told = any(UNCHECKED_HELP in i for i in pr.incomplete)
+        note = f"{step.removesuffix(':last')} (auto mode could not check {n} call{'s' if n > 1 else ''}"
+        pr.incomplete.append(f"{note})" if told else f"{note}, so {'they' if n > 1 else 'it'}{UNCHECKED_HELP})")
+
+
+async def one_query(pr, step, message, s):
     budget = sandbox.grant(pr, step, s, FIND_SHARE)  # within the cap
+    sandbox.new_query(s)  # no call of an earlier query of this session starts now
+    try:  # a command of the last call, or of the pull request's tests, may have left them here
+        sandbox.clear_for_cli(Path(s["cwd"]), keep=(".git",) if s.get("name") == solo.NAME else ())
+    except OSError as error:  # the CLI never starts in a folder that still holds them
+        raise sandbox.Stopped(f"what the CLI would run could not be taken out of its folder ({error})") from error
     if os.environ.get("CREW_RUNTIME", "sdk") == "managed":  # the same step on Claude Managed Agents
         import managed  # noqa: PLC0415 - only this runtime needs it
 
@@ -900,6 +945,7 @@ async def ask(pr, step, message, s):
             effort=s.get("effort"),
             max_turns=s["turns"],
             max_budget_usd=budget,
+            include_partial_messages=True,  # each reply's end: the dollars line counts the output of every reply but the current one
             output_format={"type": "json_schema", "schema": s["schema"]},  # the answer's shape
             setting_sources=[],  # no settings or CLAUDE.md from the pull request's checkout
             settings=s.get("settings"),
@@ -908,8 +954,11 @@ async def ask(pr, step, message, s):
             env=sandbox.agent_env(pr, s["model"]) | shell,
             stderr=pr.log,
         )
+        line = sandbox.budget_line(0, budget)  # the CLI's line on the dollars, where it sat: after the message
+        message = f"{message}\n\n{line}" if isinstance(message, str) else [*message, {"type": "text", "text": line}]
         stream = query(prompt=repo.as_stream(message), options=options)
     result = await sandbox.meter(pr, step, s, stream)
+    note_unchecked(pr, step, result)  # its answer still counts
     if result.structured_output is None and sandbox.stopped_by_limits(result, step):
         return await sandbox.closing_turn(
             ask, pr, step, s, result
@@ -931,7 +980,12 @@ def guard(pr, s, protected=(), own=None, shell_most=None, warn=False):
 
     async def before(call, tool_use_id, context):
         tool, given, cwd = call["tool_name"], call["tool_input"], call["cwd"]
-        if tool == "Bash" and sandbox.auto_mode():  # auto mode decides; the shell prefix jails it
+        me, ticket = tool_use_id or call.get("tool_use_id"), None
+        if (own is None or tool == "Bash") and not await sandbox.alone(s, me, pr=pr):  # one command at a time, each
+            # after the session's earlier jails have ended; and where its commands write its file tools' folder,
+            # one call of any kind
+            said = sandbox.deny(sandbox.CALL_BUSY)
+        elif tool == "Bash" and sandbox.auto_mode():  # auto mode decides; the shell prefix jails it
             if (
                 0
                 < int(given.get("timeout") or sandbox.SHELL_SECONDS * 1000)
@@ -945,12 +999,13 @@ def guard(pr, s, protected=(), own=None, shell_most=None, warn=False):
         elif (
             tool == "Bash"
         ):  # in the sandbox, writing only to this session's own copy of the folder
+            ticket = sandbox.new_ticket(pr, s)
             said = sandbox.allow(
                 given
                 | {
                     "timeout": sandbox.SHELL_SECONDS * 1000,  # the CLI's limit, past the jail's
                     "command": sandbox.jailed(
-                        pr, given["command"], cwd, own, sandbox.own_tmp(pr, s)
+                        pr, given["command"], cwd, own, sandbox.own_tmp(pr, s), ticket
                     ),
                 }
             )
@@ -969,18 +1024,20 @@ def guard(pr, s, protected=(), own=None, shell_most=None, warn=False):
         )  # finding's time is up: refused; near a limit: a warning
         refused = (said.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
         if tool == "Bash" and sandbox.auto_mode() and not refused:
-            sandbox.session_prefix(pr, s, cwd)  # this command's jail, built now for its folder
-        return sandbox.shell_started(s, tool, tool_use_id or call.get("tool_use_id"), said)
+            ticket = sandbox.new_ticket(pr, s)
+            sandbox.session_prefix(pr, s, cwd, ticket)  # this command's jail, built now for its folder
+        sandbox.call_started(s, me, said, ticket)
+        return sandbox.shell_started(s, tool, me, said)
 
     s["own"] = own  # the jail's own folder, for the session's shell prefix
     ended = HookMatcher(
-        matcher="Bash", hooks=[sandbox.shell_ended(s)]
-    )  # a command that ran, or failed
+        matcher=sandbox.TOOL_NAMES, hooks=[sandbox.call_ended(s)]
+    )  # a call that ran, or failed
     auto = (
         {"PermissionDenied": [ended]} if sandbox.auto_mode() else {}
-    )  # a command auto mode refused
+    )  # a call auto mode refused
     return auto | {
-        "PreToolUse": [HookMatcher(matcher=sandbox.TOOL_NAMES, hooks=[before], on_failure="block")],
+        "PreToolUse": [HookMatcher(matcher=sandbox.TOOL_NAMES, hooks=[before], on_failure="block", timeout=sandbox.HOOK_SECONDS)],
         "PostToolUse": [
             HookMatcher(matcher=sandbox.TOOL_NAMES, hooks=[sandbox.as_data_hook(shell_most)]),
             ended,
@@ -1020,7 +1077,10 @@ async def alone(pr, classified):
         got = pr.together = await checks.put_together(pr, fixing)  # every fix together, tested
     except Stopped as stop:
         pr.incomplete.append(f"{solo.NAME} ({stop})")
-    await head
+    try:
+        await head
+    except Stopped as stop:  # the suite's run on the pull request was the one whose jail did not end
+        pr.incomplete.append(str(stop))
     await classified
     if pr.suite_ran_nothing:
         pr.incomplete.append(pr.suite_ran_nothing)
@@ -1073,7 +1133,7 @@ def worksheet(setup="balanced", results="results/final_test.json", **yours):
 # The command line
 # It exits 1 on a finding at or over the score line, 0 on none, 2 when stopped and 3 at the cap.
 def main(argv=None):
-    load_dotenv()  # ANTHROPIC_API_KEY from a .env file
+    load_dotenv(Path(__file__).resolve().parent / ".env")  # ANTHROPIC_API_KEY from the .env beside this file only
     return report.command_line(argv, review_pr, SETUPS)
 
 

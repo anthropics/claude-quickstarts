@@ -91,9 +91,11 @@ With a merge queue, GitHub asks for the required checks again on the queue's own
 `review-crew / people`. It checks out only the default branch, holds no model key and runs none of the pull
 request's code. It passes the check on the queue's commit only when the pull request's own people check passed, on
 the same head, set by the same app. Otherwise it fails the check, so the queue drops the pull request with a
-reason. In observe mode it sets nothing. With the hard gate, `gate.yml`'s queue job does this with your App. It
-runs after the queue job's run, from the default branch, so your App's key never reaches the queue's branch, which
-holds the pull request's code.
+reason. It always fails a pull request from a fork, and one whose people check does not carry the crew's own
+title. The number of approvals needed still comes from the pull request's own list of changed files, and the queue
+does not bring a branch up to date before that count. In observe mode it sets nothing. With the hard gate,
+`gate.yml`'s queue job does this with your App. It runs after the queue job's run, from the default branch, so
+your App's key never reaches the queue's branch, which holds the pull request's code.
 
 ## Stacked pull requests
 
@@ -117,7 +119,9 @@ green: if the crew's last review of this head failed, the edit's run fails too.
 
 1. In `crew.toml` on the default branch, set `mode = "enforce"` and list `reviewers` (GitHub logins).
 2. In branch protection or a ruleset for the default branch, require the check `review-crew / people`, with
-   GitHub Actions as its source.
+   GitHub Actions as its source, and turn on "Require branches to be up to date before merging". The crew counts
+   people from GitHub's list of the pull request's changed files, and a branch that is behind can merge changes
+   that list does not show, such as edits to a file that an earlier merged commit moved.
 3. Set GitHub's own count of required approvals to 0. That count is one number for every pull request on the
    branch, and no workflow can change it per pull request, so the crew's check does the counting: none for a low risk change with no finding a test proved,
    one for medium or any proven finding, two for high. If you want a person on every change, keep GitHub's count at 1 instead.
@@ -132,8 +136,10 @@ green: if the crew's last review of this head failed, the edit's run fails too.
    commit your own changes elsewhere. When a later push offers its fixes as suggested changes, or no fix remains,
    the crew closes its own stacked pull request with a comment saying why. A suggestion already on the pull request
    is not posted again.
-6. With the check required, pull requests the crew skips (Dependabot's and forks') never get it, and the
-   recount job skips them too. They need an admin to merge, or a ruleset exception for those authors.
+6. With the check required, pull requests the crew skips (Dependabot's and forks') never get it from the crew,
+   and the recount job skips them too. They need an admin to merge, or a ruleset exception for those authors.
+   With GitHub Actions as the check's source, though, a fork can pass it with a job of that name in a workflow in
+   its own commits, unless your Actions settings hold its runs for approval. The hard gate below stops that.
 
 If your repository belongs to an organization, a ruleset's "Required reviewers" rule can also ask a team for
 approvals on paths you choose. That covers your critical areas without the crew.
@@ -142,14 +148,14 @@ approvals on paths you choose. That covers your critical areas without the crew.
 
 The check guards against honest mistakes. People cannot create or edit check runs; only apps can. But every
 workflow in the repository runs as the same GitHub Actions app, and anyone who can push a branch can add a
-workflow that sets the same check on any pull request. So with GitHub's count at 0, someone who sets out to skip
-review can.
+workflow that sets the same check on any pull request. A fork's workflow runs can set it on the fork's own commits.
+So with GitHub's count at 0, someone who sets out to skip review can.
 
 For a hard gate, `gate.yml` moves the check to your own GitHub App. Copy `ci/gate.yml` into `.github/workflows/`. Make an App with checks write and pull
 requests read, and install it. Put its id and key as the secrets `CREW_APP_ID` and `CREW_APP_KEY` of an
 environment named `crew-gate` that only the default branch may use, and its slug in the variable
 `CREW_APP_SLUG`. Set `gate = "app"` under `[review]` and pin the required check `review-crew / people` to
-your App. The gate runs from the default branch when each review run starts, while the check waits, and after it ends. It checks that run's file, pull request,
+your App. Keep branches required to be up to date: the App counts from the same list of changed files. The gate runs from the default branch when each review run starts, while the check waits, and after it ends. It checks that run's file, pull request,
 branch and head, works out the critical areas again from the default branch and GitHub's own list of changed
 files, treats a changed base as doubt, and never lowers the App's earlier count. Two gate runs for the same head can overlap, and the one that posts last sets
 the check. For the few seconds between reading approvals and posting, a dismissed approval can still count until

@@ -313,6 +313,8 @@ async def run_tool(pr, step, s, call):
             kit.run_one, pr, name, given, Path(cwd), step, s.get("settings")
         )
         after = "PostToolUse"
+    except sandbox.Stopped:  # a jail did not end: no later call reads a copy it may still write
+        raise
     except Exception as error:  # noqa: BLE001 - an odd input fails this call, not the run
         text, bad = (
             sandbox.inert(
@@ -332,6 +334,8 @@ async def run_tool(pr, step, s, call):
         }
         said = await m.hooks[0](done, call["id"], None) or {}
         text = said.get("hookSpecificOutput", {}).get("updatedToolOutput", text)
+    if name == "Bash" and not await sandbox.own_thread(sandbox.left_jails_ended, pr, s):
+        raise sandbox.Stopped(f"a command's jail did not end after it, so {step} stops")
     return "\n\n".join(filter(None, [note, text])), bad
 
 
