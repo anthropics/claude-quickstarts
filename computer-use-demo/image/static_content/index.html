@@ -29,13 +29,14 @@
     <body>
         <div class="container">
             <iframe
-                src="http://localhost:8501"
+                id="chat"
+                title="Agent Chat"
                 class="left"
                 allow="fullscreen"
             ></iframe>
             <iframe
                 id="vnc"
-                src="http://127.0.0.1:6080/vnc.html?&resize=scale&autoconnect=1&view_only=1&reconnect=1&reconnect_delay=2000"
+                title="Session Desktop"
                 class="right"
                 allow="fullscreen"
             ></iframe>
@@ -45,7 +46,31 @@
             >
                 Toggle Screen Control (Off)
             </button>
+            <p id="sessionError" role="alert" hidden></p>
             <script>
+                const parameters = new URLSearchParams(window.location.search);
+                function sessionPort(name, fallback) {
+                    const value = parameters.get(name) ?? String(fallback);
+                    if (!/^[1-9]\d{0,4}$/.test(value) || Number(value) > 65535) {
+                        throw new Error("Invalid session port: " + name);
+                    }
+                    return value;
+                }
+                try {
+                    const chatUrl = new URL(window.location.origin);
+                    const desktopUrl = new URL(window.location.origin);
+                    chatUrl.port = sessionPort("streamlit_port", 8501);
+                    desktopUrl.port = sessionPort("vnc_port", 6080);
+                    desktopUrl.pathname = "/vnc.html";
+                    desktopUrl.search =
+                        "resize=scale&autoconnect=1&view_only=1&reconnect=1&reconnect_delay=2000";
+                    document.getElementById("chat").src = chatUrl.href;
+                    document.getElementById("vnc").src = desktopUrl.href;
+                } catch (error) {
+                    const message = document.getElementById("sessionError");
+                    message.textContent = error.message;
+                    message.hidden = false;
+                }
                 document
                     .getElementById("toggleViewOnly")
                     .addEventListener("click", function () {

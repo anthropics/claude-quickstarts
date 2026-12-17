@@ -1,10 +1,15 @@
 #!/bin/bash
 echo "starting noVNC"
 
+listen=6080
+if [ -n "$SESSION_TOKEN" ]; then
+    listen=127.0.0.1:6080
+fi
+
 # Start noVNC with explicit websocket settings
 /opt/noVNC/utils/novnc_proxy \
     --vnc localhost:5900 \
-    --listen 6080 \
+    --listen $listen \
     --web /opt/noVNC \
     > /tmp/novnc.log 2>&1 &
 

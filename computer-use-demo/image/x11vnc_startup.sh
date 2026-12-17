@@ -1,7 +1,13 @@
 #!/bin/bash
 echo "starting vnc"
 
-(x11vnc -display $DISPLAY \
+# Isolated sessions reach VNC only through the authenticated gateway.
+listen_args=()
+if [ -n "$SESSION_TOKEN" ]; then
+    listen_args=(-localhost)
+fi
+
+(x11vnc -display $DISPLAY "${listen_args[@]}" \
     -forever \
     -shared \
     -wait 50 \

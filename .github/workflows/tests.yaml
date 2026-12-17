@@ -61,3 +61,7 @@ jobs:
           pip install -r dev-requirements.txt
       - run: echo "$PWD/.venv/bin" >> $GITHUB_PATH
       - run: pytest tests --junitxml=junit/test-results.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/session_page_test.mjs

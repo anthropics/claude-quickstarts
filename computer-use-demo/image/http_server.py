@@ -9,8 +9,11 @@ class HTTPServerV6(HTTPServer):
 
 def run_server():
     os.chdir(os.path.dirname(__file__) + "/static_content")
-    server_address = ("::", 8080)
-    httpd = HTTPServerV6(server_address, SimpleHTTPRequestHandler)
+    address = os.environ.get("HTTP_SERVER_ADDRESS")
+    if address:
+        httpd = HTTPServer((address, 8080), SimpleHTTPRequestHandler)
+    else:
+        httpd = HTTPServerV6(("::", 8080), SimpleHTTPRequestHandler)
     print("Starting HTTP server on port 8080...")  # noqa: T201
     httpd.serve_forever()
 

@@ -53,7 +53,9 @@ RUN apt-get update && \
 
 # Take the CA roots listed in the script out of the system's CA store
 COPY ca-store/distrust_ca_roots.sh /tmp/distrust_ca_roots.sh
-RUN bash /tmp/distrust_ca_roots.sh && rm /tmp/distrust_ca_roots.sh
+# Git for Windows can check out shell scripts with CRLF line endings.
+RUN sed -i 's/\r$//' /tmp/distrust_ca_roots.sh && \
+    bash /tmp/distrust_ca_roots.sh && rm /tmp/distrust_ca_roots.sh
 
 # Install noVNC
 RUN git clone --branch v1.5.0 https://github.com/novnc/noVNC.git /opt/noVNC && \
@@ -80,12 +82,17 @@ ENV PYENV_VERSION_MAJOR=3
 ENV PYENV_VERSION_MINOR=14
 ENV PYENV_VERSION_PATCH=9
 ENV PYENV_VERSION=$PYENV_VERSION_MAJOR.$PYENV_VERSION_MINOR.$PYENV_VERSION_PATCH
+ARG MAKE_OPTS=-j2
 RUN eval "$(pyenv init -)" && \
     pyenv install $PYENV_VERSION && \
     pyenv global $PYENV_VERSION && \
     pyenv rehash
 
 ENV PATH="$HOME/.pyenv/shims:$HOME/.pyenv/bin:$PATH"
+
+# Optional package mirror for networks that cannot reach PyPI's file host.
+# It applies only to this build and is not set in the running container.
+ARG PIP_INDEX_URL
 
 RUN python -m pip install --upgrade pip==23.1.2 setuptools==58.0.4 wheel==0.40.0 && \
     python -m pip config set global.disable-pip-version-check true
@@ -100,6 +107,7 @@ RUN find $PYENV_ROOT/versions -name cacert.pem -exec ln -sf /etc/ssl/certs/ca-ce
 # setup desktop env & app
 COPY --chown=$USERNAME:$USERNAME image/ $HOME
 COPY --chown=$USERNAME:$USERNAME computer_use_demo/ $HOME/computer_use_demo/
+RUN sed -i 's/\r$//' $HOME/*.sh
 
 ARG DISPLAY_NUM=1
 ARG HEIGHT=768
