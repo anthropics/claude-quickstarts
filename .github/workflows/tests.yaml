@@ -18,7 +18,7 @@ jobs:
         working-directory: computer-use-demo
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/ruff-action@v1
+      - uses: astral-sh/ruff-action@d0a0e814ec17e92d33be7d24dd922b479f1bcd38 # v1.1.1 (sha-pinned)
         with:
           src: "computer-use-demo"
           # Pin to the same version as computer-use-demo/dev-requirements.txt so CI
@@ -41,7 +41,7 @@ jobs:
           source .venv/bin/activate
           pip install -r dev-requirements.txt
       - run: echo "$PWD/.venv/bin" >> $GITHUB_PATH
-      - uses: jakebailey/pyright-action@v1
+      - uses: jakebailey/pyright-action@6baf8b2bcc1727b5a89249955f936d4a6f9f995b # v1.8.1 (sha-pinned)
         with:
           working-directory: computer-use-demo
   pytest:
