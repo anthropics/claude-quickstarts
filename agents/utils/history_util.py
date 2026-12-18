@@ -55,12 +55,14 @@ class MessageHistory:
         self.messages.append(message)
 
         if role == "assistant" and usage:
+            # The SDK types the cache counters as Optional[int]; they are None
+            # when the response leaves them out, so treat None as 0.
             total_input = (
-                usage.input_tokens
-                + getattr(usage, "cache_read_input_tokens", 0)
-                + getattr(usage, "cache_creation_input_tokens", 0)
+                (usage.input_tokens or 0)
+                + (getattr(usage, "cache_read_input_tokens", 0) or 0)
+                + (getattr(usage, "cache_creation_input_tokens", 0) or 0)
             )
-            output_tokens = usage.output_tokens
+            output_tokens = usage.output_tokens or 0
 
             current_turn_input = total_input - self.total_tokens
             self.message_tokens.append((current_turn_input, output_tokens))
