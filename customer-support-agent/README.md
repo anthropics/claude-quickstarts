@@ -220,7 +220,7 @@ This ensures that your Amplify app has the necessary permissions to interact wit
 
 ##  Customized Deployment and Development
 This project now supports flexible deployment and development configurations, allowing you to include or exclude specific components (left sidebar, right sidebar) based on your needs.
-Configuration
+### Configuration
 The inclusion of sidebars is controlled by a config.ts file, which uses environment variables to set the configuration:
 ```typescript
 typescriptCopytype Config = {
