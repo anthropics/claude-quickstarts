@@ -28,11 +28,18 @@ def count_passing_tests(project_dir: Path) -> tuple[int, int]:
         with open(tests_file, "r") as f:
             tests = json.load(f)
 
+        if not isinstance(tests, list):
+            return 0, 0
+
         total = len(tests)
-        passing = sum(1 for test in tests if test.get("passes", False))
+        passing = sum(
+            1
+            for test in tests
+            if isinstance(test, dict) and test.get("passes") is True
+        )
 
         return passing, total
-    except (json.JSONDecodeError, IOError):
+    except (json.JSONDecodeError, IOError, UnicodeDecodeError):
         return 0, 0
 
 
