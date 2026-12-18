@@ -123,3 +123,14 @@ def test_shell_shares_scratch_dir() -> None:
         view = editor.execute(command="view", path="frombash.txt")
         assert view.output is not None
         assert "written-by-bash" in view.output
+
+
+def test_insert_after_final_line_without_trailing_newline(tool: EditorTool) -> None:
+    tool.execute(command="create", path="a.txt", file_text="a")
+    res = tool.execute(command="insert", path="a.txt", insert_line=1, new_str="b")
+    assert not res.is_error
+    view = tool.execute(command="view", path="a.txt")
+    assert view.output is not None
+    assert "1\ta" in view.output
+    assert "2\tb" in view.output
+    assert "ab" not in view.output
