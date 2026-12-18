@@ -14,7 +14,7 @@ const client = new Anthropic({
 const debugMessage = (msg: string, data: any = {}) => {
   console.log(msg, data);
   const timestamp = new Date().toISOString().replace(/[^\x20-\x7E]/g, "");
-  const safeData = JSON.parse(JSON.stringify(data));
+  const safeData = structuredClone(data);
   return JSON.stringify({ msg, data: safeData, timestamp });
 };
 
