@@ -20,3 +20,13 @@ def test_order_flow(shop):
     assert (status, body["postage_cents"]) == (200, 900)
     assert handle(shop, alice, "pay", {"order_id": "o1"}) == (200, {"order_id": "o1", "total_cents": 1944})
     assert handle(shop, alice, "list_orders", {}) == (200, {"orders": ["o1"], "next": None})
+
+
+def test_bad_shipping_quote_country_is_a_client_error(shop):
+    alice = shop.store.users["alice"]
+    shop.book.new_order("o1", "alice")
+    shop.book.add_item("o1", "tea", 1)
+    status, body = handle(shop, alice, "shipping_quote", {"order_id": "o1", "country": 123})
+    assert status == 400
+    assert body["error"] == "a country is a name"
+    assert shop.store.metrics["internal_errors"] == 0
