@@ -69,7 +69,6 @@ export async function POST(req: Request) {
   const { messages, model, knowledgeBaseId } = await req.json();
   const latestMessage = messages[messages.length - 1].content;
 
-  console.log("📝 Latest Query:", latestMessage);
   measureTime("User Input Received");
 
   // Prepare debug data
@@ -89,7 +88,7 @@ export async function POST(req: Request) {
 
   // Attempt to retrieve context from RAG
   try {
-    console.log("🔍 Initiating RAG retrieval for query:", latestMessage);
+    console.log("🔍 Initiating RAG retrieval");
     measureTime("RAG Start");
     const result = await retrieveContext(latestMessage, knowledgeBaseId);
     retrievedContext = result.context;
@@ -103,12 +102,11 @@ export async function POST(req: Request) {
     measureTime("RAG Complete");
     console.log("🔍 RAG Retrieved:", isRagWorking ? "YES" : "NO");
     console.log(
-      "✅ RAG retrieval completed successfully. Context:",
-      retrievedContext.slice(0, 100) + "...",
+      "✅ RAG retrieval completed successfully. Context length:",
+      retrievedContext.length,
     );
   } catch (error) {
     console.error("💀 RAG Error:", error);
-    console.error("❌ RAG retrieval failed for query:", latestMessage);
     retrievedContext = "";
     isRagWorking = false;
     ragSources = [];
@@ -260,7 +258,6 @@ export async function POST(req: Request) {
     // Check if redirection to a human agent is needed
     if (responseWithId.redirect_to_agent?.should_redirect) {
       console.log("🚨 AGENT REDIRECT TRIGGERED!");
-      console.log("Reason:", responseWithId.redirect_to_agent.reason);
     }
 
     // Prepare the response object

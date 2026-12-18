@@ -76,7 +76,10 @@ export async function retrieveContext(
       })
       .slice(0, 1);
 
-    console.log("🔍 Parsed RAG Sources:", ragSources); // Debug log
+    console.log(
+      "🔍 Parsed RAG Sources:",
+      ragSources.map(({ id, fileName, score }) => ({ id, fileName, score })),
+    );
 
     const context = rawResults
       .filter((res: any) => res.content && res.content.text)
