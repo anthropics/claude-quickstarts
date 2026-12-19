@@ -2088,8 +2088,30 @@ def normalize_any(path, client=None, model=None):
         return normalize_pdf(client, path, model)  # native PDF blocks: text + charts
     if suffix == ".xlsx":
         import openpyxl  # pip install openpyxl
+        from openpyxl.cell import MergedCell
 
-        wb = openpyxl.load_workbook(str(path), data_only=True)
+        with path.open("rb") as stream:
+            wb = openpyxl.load_workbook(stream, data_only=True)
+        # A formula without a cached result looks like a blank cell in the data-only view.
+        with contextlib.closing(
+            openpyxl.load_workbook(path, read_only=True)
+        ) as formulas:
+            for source in formulas.worksheets:
+                ws = wb[source.title]
+                source.reset_dimensions()  # Some writers underreport the used range.
+                for row in source:
+                    for cell in row:
+                        if cell.data_type != "f":
+                            continue
+                        target = ws[cell.coordinate]
+                        if isinstance(target, MergedCell) or target.value is not None:
+                            continue
+                        formula = getattr(cell.value, "text", cell.value)
+                        target.value = (
+                            f"[formula: {formula}]"
+                            if isinstance(formula, str)
+                            else "[formula]"
+                        )
         parts = []
         for ws in wb.worksheets:
             parts.append(f"## Sheet: {ws.title}")
