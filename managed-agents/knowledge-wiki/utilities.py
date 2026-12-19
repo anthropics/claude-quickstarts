@@ -2050,23 +2050,28 @@ def normalize_pdf(client, path, model, system=NORMALIZE_SYSTEM, max_tokens=8000)
     return "".join(b.text for b in resp.content if b.type == "text")
 
 
+def _table_lines(table):
+    rows = [[cell.text.strip() for cell in row.cells] for row in table.rows]
+    if not rows:
+        return []
+    lines = ["| " + " | ".join(row) + " |" for row in rows]
+    lines.insert(1, "|" + "---|" * len(rows[0]))
+    return lines
+
+
 def normalize_docx(path):
     """A Word document's paragraphs and tables as markdown (python-docx reads the XML; nothing is rasterized)."""
     from docx import Document
+    from docx.table import Table
 
     doc = Document(str(path))
     parts = []
-    for para in doc.paragraphs:
-        if not para.text.strip():
-            continue
-        prefix = "# " if para.style.name.startswith("Heading 1") else ""
-        parts.append(prefix + para.text)
-    for table in doc.tables:
-        rows = [[cell.text.strip() for cell in row.cells] for row in table.rows]
-        parts.append("| " + " | ".join(rows[0]) + " |")
-        parts.append("|" + "---|" * len(rows[0]))
-        for row in rows[1:]:
-            parts.append("| " + " | ".join(row) + " |")
+    for block in doc.iter_inner_content():
+        if isinstance(block, Table):
+            parts.extend(_table_lines(block))
+        elif block.text.strip():
+            prefix = "# " if block.style.name.startswith("Heading 1") else ""
+            parts.append(prefix + block.text)
     return "\n\n".join(parts)
 
 
@@ -2108,6 +2113,8 @@ def normalize_any(path, client=None, model=None):
             for shape in slide.shapes:
                 if shape.has_text_frame:
                     parts.append(shape.text_frame.text)
+                elif shape.has_table:
+                    parts.extend(_table_lines(shape.table))
         return "\n".join(parts)
     if suffix == ".eml":
         import email
