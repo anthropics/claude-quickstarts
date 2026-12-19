@@ -1,9 +1,9 @@
 FROM debian:12-slim
-# 1.32 is the first release where `ant beta:worker run` takes the per-session
-# token from a file and runs without the environment key.
-ARG ANT_VERSION=1.35.0
-ARG ANT_SHA256_AMD64=a861a51f62f70f5f6a136dddffc9fe4d9708807a25a24595ce9d640d88361308
-ARG ANT_SHA256_ARM64=5e53cb7953a8f92fd5cee47960d520765a532f2bafa7c9ff4c4312045d1f6265
+# `ant beta:worker run` takes the per-session token from a file
+# (--work-secret-file) and runs without the environment key.
+ARG ANT_VERSION=2.0.0
+ARG ANT_SHA256_AMD64=1cce993c19c9b8e37acca52cee7671b0cf4112fac34f5adf8c3f8d91c92a735d
+ARG ANT_SHA256_ARM64=265d325816566f001ef109a10702e9782ec1d9bb1b3a05931e105d4db508dbf6
 # ca-certificates and curl for HTTPS from agent bash sessions. ripgrep, git,
 # and jq because agents expect them and slim images ship nothing. procps for
 # the pgrep that on-work.sh uses to spot a session that already has a worker.

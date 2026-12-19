@@ -38,7 +38,7 @@ from functools import cache
 from pathlib import Path
 
 import anthropic
-from anthropic.types.beta import UnwrapWebhookEvent
+from anthropic.types.beta import BetaWebhookEvent
 from fastapi import HTTPException, Request, Response
 
 import modal
@@ -46,9 +46,8 @@ import modal
 APP_NAME = "self-hosted-sandboxes"
 SECRET_NAME = "self-hosted-sandboxes-secrets"
 
-# 0.124.0 is the first release whose handle_item() accepts the per-session
-# work secret. Pinned to a range so a rebuild cannot pick up a 1.x.
-SDK_REQUIREMENT = "anthropic>=0.124.0,<1.0.0"
+# Pinned to one major so a rebuild cannot pick up a 3.x.
+SDK_REQUIREMENT = "anthropic>=2.0.0,<3"
 RUNNER_PATH = "/root/sandbox_runner.py"
 
 # Anthropic's deliveries are a few hundred bytes. The cap bounds the work an
@@ -58,7 +57,8 @@ MAX_BODY_BYTES = 1024 * 1024
 # These become Modal sandbox and volume names and sandbox env values, so check
 # their shape before use even though they come from Anthropic's API.
 SESSION_ID = re.compile(r"^sesn_[A-Za-z0-9]+$")
-WORK_ID = re.compile(r"^work_[A-Za-z0-9]+$")
+# A session's work item carries the session's own ID.
+WORK_ID = re.compile(r"^(?:work|sesn)_[A-Za-z0-9]+$")
 
 app = modal.App(APP_NAME)
 secrets = modal.Secret.from_name(SECRET_NAME)
@@ -112,7 +112,7 @@ def _client() -> anthropic.AsyncAnthropic:
 
 def _verify_webhook(
     client: anthropic.AsyncAnthropic, raw: bytes, headers: "Mapping[str, str]"
-) -> UnwrapWebhookEvent:
+) -> BetaWebhookEvent:
     """``unwrap()`` is synchronous even on the async client, so do not ``await``
     it. The ``whsec_`` secret is passed to ``webhook_key`` as-is: the SDK
     decodes its URL-safe base64 internally."""

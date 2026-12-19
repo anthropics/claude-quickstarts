@@ -1,0 +1,1608 @@
+{
+ "page": {
+  "setups": {
+   "caption": "The six setups, each one dict in pipeline.py. Every crew uses a score line of 40 and one patcher a bug. One session with our rules has no skeptic or reviewer.",
+   "head": [
+    "setup",
+    "finder",
+    "verifier",
+    "skeptic",
+    "patcher and repair",
+    "reviewer",
+    "classifier",
+    "cap"
+   ],
+   "rows": [
+    [
+     "Cheap",
+     "Sonnet 5.5 high",
+     "Sonnet 5.5 medium",
+     "Haiku 5.5 xhigh",
+     "Haiku 5.5 low",
+     "Sonnet 5.5 medium",
+     "Haiku 5.5 low",
+     "$3, 25 min"
+    ],
+    [
+     "Balanced (default)",
+     "Sonnet 5.5 xhigh",
+     "Sonnet 5.5 medium",
+     "Opus 5.5 medium",
+     "Sonnet 5.5 high",
+     "Sonnet 5.5 medium",
+     "Haiku 5.5 low",
+     "$6, 30 min"
+    ],
+    [
+     "Thorough",
+     "Fable 5.2 high",
+     "Sonnet 5.5 medium",
+     "Fable 5.2 medium",
+     "Fable 5.2 medium",
+     "Sonnet 5.5 medium",
+     "Haiku 5.5 low",
+     "$14, 40 min"
+    ],
+    [
+     "Opus only",
+     "Opus 5.5 high",
+     "Opus 5.5 medium",
+     "Opus 5.5 medium",
+     "Opus 5.5 high",
+     "Opus 5.5 medium",
+     "Opus 5.5 low",
+     "$8, 30 min"
+    ],
+    [
+     "Fan-out, added later",
+     "two Sonnet 5.5 xhigh agents",
+     "Sonnet 5.5 medium",
+     "Opus 5.5 medium",
+     "Sonnet 5.5 high",
+     "Sonnet 5.5 medium",
+     "Haiku 5.5 low",
+     "$9, 30 min"
+    ],
+    [
+     "One Opus session with our rules",
+     "Opus 5.5 high, one session that finds, proves and fixes (one commit a bug)",
+     "none (code applies the proof rule)",
+     "none",
+     "the same session",
+     "none",
+     "Haiku 5.5 low",
+     "$5, 30 min"
+    ]
+   ],
+   "pick": [
+    1
+   ],
+   "note": "Fan-out and one session with our rules were added after the first results."
+  },
+  "final_sdk": {
+   "caption": "The final test ran every setup on the Agent SDK, on 98 fresh pull requests. Of these, 58 hold 73 known bugs. The crews ran again from the proof step with the rules on this page, one session with our rules ran in full, and the two plain sessions are earlier runs.",
+   "head": [
+    "setup",
+    "known bugs found",
+    "fixed (of 73)",
+    "other real faults fixed",
+    "$ a PR",
+    "minutes (median)"
+   ],
+   "rows": [
+    [
+     "Cheap",
+     "46.3",
+     "41.7",
+     "69.7",
+     "0.35",
+     "3.8"
+    ],
+    [
+     "Balanced (default)",
+     "56.3",
+     "52.7",
+     "117.3",
+     "1.03",
+     "5.3"
+    ],
+    [
+     "Thorough",
+     "62.7",
+     "58.0",
+     "148.7",
+     "3.24",
+     "6.7"
+    ],
+    [
+     "Opus only",
+     "52.7",
+     "50.7",
+     "93.3",
+     "1.39",
+     "5.1"
+    ],
+    [
+     "The plain Fable session",
+     "59.0",
+     "55.0",
+     "110.0",
+     "1.39",
+     "2.9"
+    ],
+    [
+     "The plain Opus session",
+     "52.0",
+     "50.0",
+     "88.0",
+     "0.70",
+     "3.9"
+    ],
+    [
+     "One Opus session with our rules",
+     "51.3",
+     "47.7",
+     "83.3",
+     "0.75",
+     "2.6"
+    ],
+    [
+     "Fan-out",
+     "59.3",
+     "56.7",
+     "136.7",
+     "1.63",
+     "5.9"
+    ],
+    [
+     "Fan-out with notes",
+     "58.0",
+     "54.5",
+     "146.0",
+     "1.83",
+     "6.4"
+    ]
+   ],
+   "pick": [
+    1
+   ],
+   "note": "Means over three runs, two for the sessions with no checks in code and for Fan-out with notes on. Single runs of one setup differed by up to nine known bugs. The crews' minutes are medians from our earlier runs, since our own load slowed Opus that day. On a sample of 40 of these pull requests on the final code, the default took 4.0 minutes and one session with our rules 2.6, the figure this table shows for it."
+  },
+  "find": {
+   "caption": "",
+   "head": [
+    "bug hunting agent",
+    "found",
+    "fixed (of 64)",
+    "other real faults fixed",
+    "$ a PR",
+    "minutes (median)"
+   ],
+   "rows": [
+    [
+     "Haiku 5.5, medium",
+     18,
+     16,
+     32,
+     "0.22",
+     "4.6"
+    ],
+    [
+     "Haiku 5.5, high",
+     25,
+     22,
+     68,
+     "0.44",
+     "11.1"
+    ],
+    [
+     "Sonnet 5.5, medium",
+     18,
+     18,
+     23,
+     "0.35",
+     "1.1"
+    ],
+    [
+     "Sonnet 5.5, high (cheap)",
+     35,
+     32,
+     76,
+     "0.78",
+     "4.4"
+    ],
+    [
+     "Sonnet 5.5, xhigh (balanced; fan-out runs two)",
+     41,
+     37,
+     133,
+     "1.47",
+     "8.8"
+    ],
+    [
+     "Opus 5.5, medium",
+     31,
+     27,
+     69,
+     "0.90",
+     "3.9"
+    ],
+    [
+     "Opus 5.5, high (Opus only)",
+     39,
+     34,
+     107,
+     "1.29",
+     "5.0"
+    ],
+    [
+     "Opus 5.5, xhigh",
+     46,
+     38,
+     115,
+     "2.17",
+     "10.9"
+    ],
+    [
+     "Fable 5.2, medium",
+     46,
+     37,
+     120,
+     "2.32",
+     "5.5"
+    ],
+    [
+     "Fable 5.2, high (thorough)",
+     49,
+     37,
+     161,
+     "4.13",
+     "10.4"
+    ]
+   ],
+   "pick": [
+    3,
+    4,
+    6,
+    9
+   ],
+   "note": "One run each. Low, max and the other extra high cells are in the heat map, where a dot marks runs that the tuning runs' 25-minute limit cut short."
+  },
+  "fan_out": {
+   "caption": "Each fan of bug hunting agents sits under its single agent, on 76 tuning pull requests (64 known bugs). Small is under 300 source lines (30 known bugs), big is 300 or more (34).",
+   "head": [
+    "bug hunting agents",
+    "fixed, small / big",
+    "fixed (of 64)",
+    "$ a PR",
+    "minutes (median)",
+    "reading"
+   ],
+   "rows": [
+    [
+     "One Opus 5.5 call, no tools",
+     "10 / 18",
+     28,
+     "0.86",
+     "6.1",
+     ""
+    ],
+    [
+     "Opus 5.5 medium, one agent",
+     "11 / 16",
+     27,
+     "0.90",
+     "3.9",
+     ""
+    ],
+    [
+     "Haiku 5.5 medium, one agent",
+     "6 / 10",
+     16,
+     "0.22",
+     "4.6",
+     ""
+    ],
+    [
+     "Haiku 5.5 medium, four agents",
+     "8 / 13",
+     21,
+     "0.40",
+     "13.7",
+     "fixed: tie, +5.0"
+    ],
+    [
+     "Sonnet 5.5 high, one agent",
+     "12 / 20",
+     32,
+     "0.78",
+     "4.4",
+     ""
+    ],
+    [
+     "Sonnet 5.5 high, two agents",
+     "11 / 22",
+     33,
+     "1.28",
+     "4.3",
+     "fixed: tie, +1.0"
+    ],
+    [
+     "Opus 5.5 high, one agent",
+     "13 / 21",
+     34,
+     "1.29",
+     "5.0",
+     ""
+    ],
+    [
+     "Opus 5.5 high, two agents (mean of 2 runs)",
+     "11.5 / 24.0",
+     "35.5",
+     "2.11",
+     "5.7",
+     "fixed: tie, +1.5"
+    ],
+    [
+     "Fable 5.2 medium, one agent",
+     "16 / 21",
+     37,
+     "2.32",
+     "5.5",
+     ""
+    ],
+    [
+     "Opus 5.5 high and Fable 5.2 medium agents",
+     "14 / 15",
+     29,
+     "3.13",
+     "6.7",
+     "leans fewer, -8.0"
+    ]
+   ],
+   "pick": [],
+   "note": ""
+  },
+  "fan_out_final": {
+   "caption": "The final test: the default against a second bug hunting agent, on 98 fresh pull requests (73 known bugs), by size of change. Means over three runs.",
+   "head": [
+    "setup and size",
+    "fixed",
+    "$ a PR",
+    "reading"
+   ],
+   "rows": [
+    [
+     "Default, under 300 (37 PRs)",
+     "23.3",
+     "0.57",
+     ""
+    ],
+    [
+     "Fan-out (two agents), under 300 (37 PRs)",
+     "24.0",
+     "0.86",
+     "tie, +0.7"
+    ],
+    [
+     "Default, 300 or more (61 PRs)",
+     "29.3",
+     "1.31",
+     ""
+    ],
+    [
+     "Fan-out (two agents), 300 or more (61 PRs)",
+     "32.7",
+     "2.10",
+     "leans more, +3.3"
+    ],
+    [
+     "Default, all (98 PRs)",
+     "52.7",
+     "1.03",
+     ""
+    ]
+   ],
+   "pick": [],
+   "note": "Readings are known bugs fixed against the default in the same size. The split by size was read after the runs, so its gaps count as leans at most."
+  },
+  "notes": {
+   "caption": "Notes off and on for the same bug hunting agents, on 76 tuning pull requests (64 known bugs).",
+   "head": [
+    "bug hunting agents",
+    "fixed (of 64)",
+    "$ a PR",
+    "minutes (median)",
+    "reading"
+   ],
+   "rows": [
+    [
+     "Two Opus 5.5 high agents, notes off",
+     "35.5",
+     "2.11",
+     "5.7",
+     ""
+    ],
+    [
+     "Two Opus 5.5 high agents, notes on",
+     "34.5",
+     "2.25",
+     "5.4",
+     "tie, -1.0"
+    ],
+    [
+     "Two Sonnet 5.5 high agents, notes off",
+     33,
+     "1.28",
+     "4.3",
+     ""
+    ],
+    [
+     "Two Sonnet 5.5 high agents, notes on",
+     30,
+     "1.33",
+     "3.0",
+     "tie, -2.0"
+    ],
+    [
+     "Four Haiku 5.5 medium agents, notes off",
+     21,
+     "0.40",
+     "13.7",
+     ""
+    ],
+    [
+     "Four Haiku 5.5 medium agents, notes on",
+     21,
+     "0.39",
+     "15.1",
+     "tie, +0.0"
+    ],
+    [
+     "Opus 5.5 high and Fable 5.2 medium agents, notes off",
+     29,
+     "3.13",
+     "6.7",
+     ""
+    ],
+    [
+     "Opus 5.5 high and Fable 5.2 medium agents, notes on",
+     36,
+     "3.41",
+     "10.0",
+     "leans more, +7.0"
+    ]
+   ],
+   "pick": [],
+   "note": "Each reading compares notes on with notes off on the pull requests both finished."
+  },
+  "notes_final": {
+   "head": [
+    "bug hunting agents",
+    "fixed (of 73)",
+    "other real faults fixed",
+    "$ a PR",
+    "minutes (median)",
+    "reading"
+   ],
+   "rows": [
+    [
+     "Fan-out, notes off, added later",
+     "56.7",
+     "136.7",
+     "1.63",
+     "5.9",
+     ""
+    ],
+    [
+     "Fan-out with notes",
+     "54.5",
+     "146.0",
+     "1.83",
+     "6.4",
+     "tie, -1.2, on 97 paired pull requests"
+    ]
+   ],
+   "pick": [],
+   "caption": "The final test: Fan-out with notes off and on, on 98 fresh pull requests (73 known bugs).",
+   "note": "Means over three runs for Fan-out and two with notes on."
+  },
+  "prove_who": {
+   "caption": "Who proves the findings of one Opus high bug hunting agent, in a separate run, on 76 tuning pull requests (64 known bugs).",
+   "head": [
+    "who proves",
+    "fixed (of 64)",
+    "other real faults fixed",
+    "$ a PR",
+    "minutes (median)",
+    "picked for"
+   ],
+   "rows": [
+    [
+     "The bug hunting agent's own session",
+     37,
+     107,
+     "1.30",
+     "4.3",
+     ""
+    ],
+    [
+     "A fresh Haiku 5.5 medium session",
+     32,
+     106,
+     "0.97",
+     "6.1",
+     ""
+    ],
+    [
+     "A fresh Sonnet 5.5 medium session",
+     33,
+     101,
+     "1.05",
+     "4.7",
+     "cheap, balanced, thorough, fan-out"
+    ],
+    [
+     "A fresh Sonnet 5.5 high session",
+     30,
+     112,
+     "1.11",
+     "5.2",
+     ""
+    ],
+    [
+     "A fresh Opus 5.5 medium session",
+     33,
+     100,
+     "1.21",
+     "6.1",
+     "Opus only"
+    ]
+   ],
+   "pick": [
+    2,
+    4
+   ],
+   "note": "One run each, all from the same findings. The verifier proves eight findings at a time, with one retry each."
+  },
+  "prove_kinds": {
+   "caption": "The kind of proof behind each fix that stood, on the tuning sets, over three runs.",
+   "head": [
+    "kind of proof",
+    "standing fixes",
+    "known bugs fixed"
+   ],
+   "rows": [
+    [
+     "A test that passed before the change and fails after it",
+     313,
+     76
+    ],
+    [
+     "A failing test of the new code",
+     185,
+     20
+    ],
+    [
+     "A test of a promise the PR quotes",
+     2,
+     0
+    ]
+   ],
+   "pick": [],
+   "note": "Taking only the first kind would lose 29 known bugs fixed: 20 whose own patch came from another kind of proof, and 9 fixed only in the combined patch."
+  },
+  "cross_check": {
+   "caption": "A second check of each proof before the skeptic, one run over our two tuning sets (76 and 54 pull requests).",
+   "head": [
+    "cross-check",
+    "proven findings seen",
+    "real findings dropped",
+    "of them known bugs",
+    "$ a PR"
+   ],
+   "rows": [
+    [
+     "Haiku 5.5 check",
+     501,
+     9,
+     4,
+     "0.003"
+    ],
+    [
+     "Sonnet 5.5 check",
+     501,
+     3,
+     1,
+     "0.033"
+    ]
+   ],
+   "pick": [],
+   "note": ""
+  },
+  "skeptic": {
+   "caption": "Each skeptic scored the same 496 proven findings from our two tuning sets (76 and 54 pull requests), 346 of them real. Kept means scored 40 or more.",
+   "head": [
+    "skeptic",
+    "known bugs kept",
+    "real findings kept (of 346)",
+    "all findings kept (of 496)",
+    "$ a PR",
+    "minutes a PR"
+   ],
+   "rows": [
+    [
+     "Haiku 5.5, medium",
+     80,
+     280,
+     343,
+     "0.004",
+     "0.22"
+    ],
+    [
+     "Haiku 5.5, xhigh (cheap)",
+     76,
+     256,
+     286,
+     "0.027",
+     "2.55"
+    ],
+    [
+     "Sonnet 5.5, medium",
+     68,
+     184,
+     199,
+     "0.066",
+     "0.13"
+    ],
+    [
+     "Sonnet 5.5, high",
+     61,
+     161,
+     165,
+     "0.086",
+     "0.27"
+    ],
+    [
+     "Opus 5.5, medium (balanced, fan-out, Opus only)",
+     80,
+     250,
+     272,
+     "0.17",
+     "0.94"
+    ],
+    [
+     "Opus 5.5, high",
+     76,
+     240,
+     260,
+     "0.21",
+     "1.71"
+    ],
+    [
+     "Fable 5.2, medium (thorough)",
+     75,
+     257,
+     275,
+     "0.38",
+     "0.46"
+    ],
+    [
+     "Fable 5.2, high",
+     77,
+     249,
+     264,
+     "0.73",
+     "1.39"
+    ]
+   ],
+   "pick": [
+    1,
+    4,
+    6
+   ],
+   "note": "One run each. A skeptic here can keep a known bug that the tuning runs' own skeptic scored under 35, so its count can pass the fix table's 79."
+  },
+  "score_line": {
+   "caption": "The score line, end to end: means over 21 runs of whole crews on 76 tuning pull requests (64 known bugs), each with a Sonnet 5.5 high or stronger bug hunting agent and the Opus medium skeptic.",
+   "head": [
+    "score line",
+    "fixed (of 64)",
+    "other real faults fixed",
+    "all fixes"
+   ],
+   "rows": [
+    [
+     "35",
+     "34.5",
+     "123.9",
+     "192.9"
+    ],
+    [
+     "40",
+     "31.6",
+     "106.7",
+     "161.8"
+    ],
+    [
+     "45",
+     "29.4",
+     "86.6",
+     "130.8"
+    ],
+    [
+     "50",
+     "27.5",
+     "69.1",
+     "106.2"
+    ]
+   ],
+   "pick": [
+    1
+   ],
+   "note": "We start at 50 and step down by 5 while at least two in three of the graded fixes a step adds are for real faults."
+  },
+  "fix": {
+   "caption": "Each patcher got the same proven findings: every one the skeptic kept at 35 or more, from our two tuning sets (76 and 54 pull requests) (79 known bugs, or 117 with a second set of findings where we ran one).",
+   "head": [
+    "patcher",
+    "fixed (of 79)",
+    "fixed (of 117)",
+    "other real fixes",
+    "set aside",
+    "$ a PR",
+    "minutes a PR"
+   ],
+   "rows": [
+    [
+     "Haiku 5.5, low (cheap)",
+     72,
+     null,
+     182,
+     23,
+     "0.073",
+     "2.79"
+    ],
+    [
+     "Sonnet 5.5, medium",
+     70,
+     104,
+     192,
+     6,
+     "0.21",
+     "2.01"
+    ],
+    [
+     "Sonnet 5.5, high (balanced, fan-out)",
+     73,
+     108,
+     193,
+     6,
+     "0.28",
+     "2.77"
+    ],
+    [
+     "Sonnet 5.5, xhigh",
+     74,
+     null,
+     193,
+     9,
+     "0.57",
+     "3.97"
+    ],
+    [
+     "Opus 5.5, medium",
+     73,
+     109,
+     192,
+     7,
+     "0.55",
+     "3.76"
+    ],
+    [
+     "Opus 5.5, high (Opus only)",
+     75,
+     112,
+     191,
+     9,
+     "0.68",
+     "3.83"
+    ],
+    [
+     "Fable 5.2, medium (thorough)",
+     76,
+     113,
+     191,
+     10,
+     "1.00",
+     "3.48"
+    ],
+    [
+     "Fable 5.2, high",
+     74,
+     null,
+     181,
+     12,
+     "2.06",
+     "7.14"
+    ],
+    [
+     "Sonnet 5.5 medium, one patch for each bug",
+     72,
+     null,
+     null,
+     7,
+     "0.22",
+     "2.05"
+    ],
+    [
+     "Sonnet 5.5 medium, one patch for each file",
+     70,
+     null,
+     null,
+     6,
+     "0.21",
+     "2.01"
+    ],
+    [
+     "Sonnet 5.5 medium, a longer prompt that tries more inputs first",
+     72,
+     null,
+     null,
+     5,
+     "0.21",
+     "2.10"
+    ]
+   ],
+   "pick": [
+    0,
+    2,
+    5,
+    6
+   ],
+   "note": "The model rows ran one patcher a file. The default ships one a bug. Of the last three rows, on Sonnet medium, two change how the work is split and one changes the prompt."
+  },
+  "fix_lost": {
+   "caption": "Known bugs lost at the fix step in the final test, a run on average (73 known bugs). No setup lost one at review.",
+   "head": [
+    "setup",
+    "lost at the fix",
+    "fixed",
+    "$ a PR",
+    "minutes (median)"
+   ],
+   "rows": [
+    [
+     "Cheap",
+     "4.7",
+     "41.7",
+     "0.35",
+     "3.8"
+    ],
+    [
+     "Balanced (default)",
+     "3.7",
+     "52.7",
+     "1.03",
+     "5.3"
+    ],
+    [
+     "Thorough",
+     "4.7",
+     "58.0",
+     "3.24",
+     "6.7"
+    ],
+    [
+     "Opus only",
+     "2.0",
+     "50.7",
+     "1.39",
+     "5.1"
+    ],
+    [
+     "One Opus session with our rules",
+     "3.7",
+     "47.7",
+     "0.75",
+     "2.6"
+    ]
+   ],
+   "pick": [
+    1
+   ],
+   "note": ""
+  },
+  "review": {
+   "caption": "Each reviewer on the same fixes from a Sonnet medium patcher, handed every finding kept at 35 or more (79 known bugs).",
+   "head": [
+    "reviewer",
+    "fixed (of 79)",
+    "failed later tests",
+    "set aside",
+    "$ a PR",
+    "minutes a PR",
+    "other real faults fixed"
+   ],
+   "rows": [
+    [
+     "Off",
+     73,
+     6,
+     6,
+     "0.15",
+     "1.85",
+     "192"
+    ],
+    [
+     "Haiku 5.5 medium",
+     69,
+     9,
+     17,
+     "0.19",
+     "3.03",
+     "-"
+    ],
+    [
+     "Sonnet 5.5 medium (default)",
+     70,
+     9,
+     6,
+     "0.21",
+     "2.01",
+     "192"
+    ],
+    [
+     "Sonnet 5.5 high",
+     71,
+     8,
+     13,
+     "0.31",
+     "2.98",
+     "-"
+    ],
+    [
+     "Opus 5.5 medium",
+     70,
+     8,
+     11,
+     "0.50",
+     "4.45",
+     "-"
+    ]
+   ],
+   "pick": [
+    2
+   ],
+   "note": "Over every run, the review saw 18,116 fixes. It failed 186 with a test and found 420 leftovers. In the one test run that had it on, a second model checked the review's fails 4 times and overturned 1. These ran before we tightened the rule."
+  },
+  "repair": {
+   "caption": "Each repair setting on the same fixes from a Sonnet medium patcher, handed every finding kept at 35 or more (79 known bugs).",
+   "head": [
+    "repair",
+    "fixed (of 79)",
+    "failed later tests",
+    "set aside",
+    "$ a PR",
+    "minutes a PR",
+    "other real faults fixed"
+   ],
+   "rows": [
+    [
+     "Off",
+     71,
+     7,
+     12,
+     "0.21",
+     "1.98",
+     "191"
+    ],
+    [
+     "On (default)",
+     70,
+     9,
+     6,
+     "0.21",
+     "2.01",
+     "192"
+    ]
+   ],
+   "pick": [
+    1
+   ],
+   "note": "Over every run, 1,205 repairs ran, and among the fixes that came to stand, 60 were on known bugs and 139 on other real faults."
+  },
+  "classifier": {
+   "caption": "Each classifier on our two tuning sets (76 and 54 pull requests): 90 pull requests with bugs, 34 clean and 15 low-risk, a set of their own, apart from the final test's 15. Low uses the strict rule.",
+   "head": [
+    "classifier",
+    "bug PRs the model alone called cosmetic",
+    "bug PRs rated low",
+    "clean or low-risk PRs rated low",
+    "$ a PR",
+    "seconds (median)"
+   ],
+   "rows": [
+    [
+     "Haiku 5.5, low",
+     0,
+     "0 of 90",
+     "1 of 49",
+     "0.002",
+     4.4
+    ],
+    [
+     "Haiku 5.5, high",
+     0,
+     "0 of 90",
+     "1 of 49",
+     "0.002",
+     6.4
+    ],
+    [
+     "Sonnet 5.5, low",
+     1,
+     "0 of 90",
+     "1 of 49",
+     "0.036",
+     3.8
+    ],
+    [
+     "Opus 5.5, low",
+     0,
+     "0 of 90",
+     "1 of 49",
+     "0.078",
+     9.6
+    ],
+    [
+     "Fable 5.2, medium",
+     0,
+     "0 of 90",
+     "1 of 49",
+     "0.16",
+     7.7
+    ]
+   ],
+   "pick": [
+    0
+   ],
+   "note": "No classifier rated a pull request with a bug as low. The table leaves out 6 pull requests whose known bug no test can catch."
+  },
+  "classifier_fresh": {
+   "head": [
+    "rule for skipping a person",
+    "with bugs (of 58)",
+    "clean (of 40)",
+    "low-risk (of 15)"
+   ],
+   "rows": [
+    [
+     "A clean crew result alone",
+     "2.7 (3)",
+     "29.3 (32)",
+     "11.3 (13)"
+    ],
+    [
+     "Strict low, the default",
+     "0.0 (0)",
+     "0.0 (0)",
+     "1.0 (1)"
+    ],
+    [
+     "Low on the model's word, the last stage",
+     "0.0 (0)",
+     "0.0 (0)",
+     "9.7 (10)"
+    ]
+   ],
+   "pick": [],
+   "caption": "The final test, the default setup: pull requests a run that would skip a person, mean (worst run).",
+   "note": "In observe mode nothing is skipped. A skip needs enforce mode and GitHub's own count of required approvals at zero."
+  },
+  "parity": {
+   "caption": "The same setups on the Agent SDK and on hosted Claude Managed Agents, on 98 fresh pull requests (73 known bugs). Both ran before we tightened the rules, so these Agent SDK rows are earlier runs than the final table's.",
+   "head": [
+    "setup and runtime",
+    "fixed (of 73)",
+    "$ a PR",
+    "minutes (median)",
+    "runs",
+    "reading"
+   ],
+   "rows": [
+    [
+     "Cheap, Agent SDK",
+     "42.0",
+     "0.35",
+     "3.8",
+     3,
+     ""
+    ],
+    [
+     "Cheap, Claude Managed Agents",
+     "43.3",
+     "0.32",
+     "2.9",
+     3,
+     "fixed: tie"
+    ],
+    [
+     "Balanced, Agent SDK",
+     "53.7",
+     "1.03",
+     "5.3",
+     3,
+     ""
+    ],
+    [
+     "Balanced, Claude Managed Agents",
+     "54.7",
+     "1.09",
+     "6.0",
+     3,
+     "fixed: tie"
+    ],
+    [
+     "Thorough, Agent SDK",
+     "58.0",
+     "3.11",
+     "6.7",
+     3,
+     ""
+    ],
+    [
+     "Thorough, Claude Managed Agents",
+     "57.3",
+     "3.16",
+     "5.5",
+     3,
+     "fixed: tie"
+    ],
+    [
+     "Opus only, Agent SDK",
+     "50.3",
+     "1.37",
+     "5.1",
+     3,
+     ""
+    ],
+    [
+     "Opus only, Claude Managed Agents",
+     "53.7",
+     "1.44",
+     "4.0",
+     3,
+     "fixed: leans more"
+    ]
+   ],
+   "pick": [],
+   "note": "Each reading compares the two on the pull requests both reviewed whole. Managed Agents minutes leave out our test setup's waits, so don't compare them closely."
+  },
+  "large": {
+   "head": [
+    "setup",
+    "$ first review",
+    "$ later push",
+    "minutes, first (mean)",
+    "minutes, later push (mean)",
+    "findings a PR"
+   ],
+   "rows": [
+    [
+     "Cheap",
+     "0.51",
+     "0.18",
+     "4.3",
+     "1.4",
+     "4.5"
+    ],
+    [
+     "Balanced",
+     "1.46",
+     "0.88",
+     "7.5",
+     "6.2",
+     "7.8"
+    ],
+    [
+     "Thorough",
+     "3.84",
+     "2.04",
+     "8.4",
+     "4.8",
+     "7.8"
+    ],
+    [
+     "Opus only",
+     "1.59",
+     "0.47",
+     "7.4",
+     "2.2",
+     "4.2"
+    ],
+    [
+     "Fan-out",
+     "2.35",
+     "1.31",
+     "9.7",
+     "6.7",
+     "14.1"
+    ],
+    [
+     "One Opus session with our rules",
+     "0.77",
+     "0.23",
+     "3.4, under load",
+     "1.1, under load",
+     "2.0"
+    ]
+   ],
+   "pick": [],
+   "caption": "Ten large pull requests in one big repository: cost and time only.",
+   "note": "A later push reviews only the new diff. Minutes are means, the numbers the worksheet reads, so they can differ from the medians in other tables. Minutes marked under load ran while our own load slowed Opus. The worksheet takes its later-push ratio from this table's dollars, a later push over a first review."
+  },
+  "checks": {
+   "caption": "Pairs of setups and sessions, each named in its row, on the same 98 fresh pull requests: the gap in means a run, its 90% interval, and a reading.",
+   "head": [
+    "compared",
+    "known bugs fixed",
+    "other real faults fixed"
+   ],
+   "rows": [
+    [
+     "Cheap against the default",
+     "-11.0 (-16.0 to -6.3), fewer",
+     "-47.7 (-67.7 to -30.3), fewer"
+    ],
+    [
+     "Thorough against the default",
+     "+5.3 (+1.3 to +9.3), leans more",
+     "+31.3 (+21.3 to +41.7), more"
+    ],
+    [
+     "Opus only against the default",
+     "-2.0 (-5.3 to +1.3), tie",
+     "-24.0 (-38.0 to -11.7), fewer"
+    ],
+    [
+     "Fan-out against the default",
+     "+4.0 (+1.0 to +7.3), leans more",
+     "+19.3 (+9.7 to +29.3), more"
+    ],
+    [
+     "The default against the plain Fable session",
+     "-2.3 (-7.3 to +2.7), tie",
+     "+7.3 (-11.2 to +28.3), tie"
+    ],
+    [
+     "The default against the plain Opus session",
+     "+2.7 (-2.3 to +7.8), tie",
+     "+29.3 (+10.2 to +51.7), more"
+    ],
+    [
+     "Opus only against the plain Opus session",
+     "+0.7 (-3.5 to +4.8), tie",
+     "+5.3 (-5.3 to +17.5), tie"
+    ],
+    [
+     "One Opus session with our rules against the plain Opus session",
+     "-2.3 (-7.8 to +2.8), tie",
+     "-4.7 (-13.7 to +4.5), tie"
+    ],
+    [
+     "One Opus session with our rules against Opus only",
+     "-3.0 (-9.0 to +2.3), tie",
+     "-10.0 (-22.0 to +1.3), tie"
+    ],
+    [
+     "One Opus session with our rules against the default",
+     "-5.0 (-10.3 to -0.3), leans fewer",
+     "-34.0 (-54.7 to -16.7), fewer"
+    ]
+   ],
+   "pick": [],
+   "note": "Tie, leans and more or fewer are defined above."
+  },
+  "release": {
+   "caption": "The final test by release date: known bugs fixed of the 29 released after 1 July 2026, and of the 44 released before. Means over runs, with the range in brackets.",
+   "head": [
+    "setup or session",
+    "fixed, released after 1 July (of 29)",
+    "share",
+    "fixed, released before (of 44)",
+    "share",
+    "runs"
+   ],
+   "rows": [
+    [
+     "Cheap",
+     "13.0 (12 to 14)",
+     "45%",
+     "28.7 (25 to 32)",
+     "65%",
+     3
+    ],
+    [
+     "Balanced (default)",
+     "17.7 (16 to 20)",
+     "61%",
+     "35.0 (32 to 37)",
+     "80%",
+     3
+    ],
+    [
+     "Thorough",
+     "19.0 (17 to 22)",
+     "66%",
+     "39.0 (38 to 40)",
+     "89%",
+     3
+    ],
+    [
+     "Opus only",
+     "15.0 (14 to 16)",
+     "52%",
+     "35.7 (35 to 37)",
+     "81%",
+     3
+    ],
+    [
+     "Fan-out, added later",
+     "17.3 (17 to 18)",
+     "60%",
+     "39.3 (38 to 42)",
+     "89%",
+     3
+    ],
+    [
+     "Fan-out with notes",
+     "16.5 (16 to 17)",
+     "57%",
+     "38.0",
+     "86%",
+     2
+    ],
+    [
+     "The plain Fable session",
+     "19.5 (19 to 20)",
+     "67%",
+     "35.5 (34 to 37)",
+     "81%",
+     2
+    ],
+    [
+     "The plain Opus session",
+     "18.5 (18 to 19)",
+     "64%",
+     "31.5 (30 to 33)",
+     "72%",
+     2
+    ],
+    [
+     "One Opus session with our rules",
+     "18.7 (17 to 20)",
+     "64%",
+     "29.0 (28 to 31)",
+     "66%",
+     3
+    ]
+   ],
+   "pick": [
+    1
+   ],
+   "note": "The order changes with the release date: Thorough and the fan-outs average two to four more than the Fable session only on older bugs, and every setup fixes a smaller share of the newer ones (the default 61% against 80%). The older bugs may be in the models' training data."
+  },
+  "prove_rules": {
+   "head": [
+    "proofs run",
+    "first proof flaky",
+    "weak or trivial control",
+    "proven on the retry"
+   ],
+   "rows": [
+    [
+     "513.0",
+     "0.0",
+     "19.0",
+     "17.7"
+    ]
+   ],
+   "pick": [],
+   "caption": "The proof rules on the final test, the default setup, means a run: proofs run twice, and a control must assert and reach the project's code, and for new code fail on base.",
+   "note": ""
+  },
+  "review_counts": {
+   "head": [
+    "setup",
+    "fixes reviewed",
+    "tests named",
+    "fails",
+    "left harm in place",
+    "passed by the rule",
+    "could not test"
+   ],
+   "rows": [
+    [
+     "Cheap",
+     "123.3",
+     "19.0",
+     "5.0",
+     "6.3",
+     "7.7",
+     "0.0"
+    ],
+    [
+     "Balanced (default)",
+     "186.7",
+     "12.7",
+     "2.0",
+     "6.3",
+     "4.3",
+     "0.0"
+    ],
+    [
+     "Thorough",
+     "235.3",
+     "14.3",
+     "2.3",
+     "6.7",
+     "5.3",
+     "5.3"
+    ],
+    [
+     "Opus only",
+     "157.0",
+     "24.7",
+     "2.7",
+     "12.3",
+     "9.7",
+     "0.0"
+    ],
+    [
+     "Fan-out",
+     "216.3",
+     "13.7",
+     "3.3",
+     "5.0",
+     "5.3",
+     "0.0"
+    ],
+    [
+     "Fan-out with notes",
+     "223.0",
+     "11.0",
+     "0.5",
+     "7.0",
+     "3.5",
+     "0.0"
+    ]
+   ],
+   "pick": [],
+   "caption": "The review on the final test, means a run: tests the reviewer named, fixes it failed, fixes that left harm in place, tests the rule passed, and fixes it could not test.",
+   "note": ""
+  },
+  "under_line": {
+   "head": [
+    "listed a PR",
+    "on PRs with bugs"
+   ],
+   "rows": [
+    [
+     "2.0",
+     "2.2"
+    ]
+   ],
+   "pick": [],
+   "caption": "Proven findings under the score line of 40, the ones the comment lists folded away: 206 reviews, two runs on the 76 tuning pull requests and one on the 54.",
+   "note": ""
+  },
+  "checks_newer": {
+   "head": [
+    "check",
+    "fixed, newer bugs",
+    "means"
+   ],
+   "rows": [
+    [
+     "Opus only against the plain Opus session",
+     "-3.5 (-6.5 to -0.8), fewer",
+     "15.0 against 18.5"
+    ],
+    [
+     "One Opus session with our rules against the plain Opus session",
+     "+0.2 (-2.2 to +2.3), tie",
+     "18.7 against 18.5"
+    ],
+    [
+     "One Opus session with our rules against Opus only",
+     "+3.7 (+1.0 to +6.7), more",
+     "18.7 against 15.0"
+    ],
+    [
+     "One Opus session with our rules against Balanced (default)",
+     "+1.0 (-1.0 to +3.0), tie",
+     "18.7 against 17.7"
+    ],
+    [
+     "Balanced (default) against the plain Fable session",
+     "-1.8 (-5.2 to +1.3), tie",
+     "17.7 against 19.5"
+    ],
+    [
+     "Balanced (default) against the plain Opus session",
+     "-0.8 (-3.7 to +1.8), tie",
+     "17.7 against 18.5"
+    ]
+   ],
+   "pick": [],
+   "caption": "The same checks on the 29 known bugs released after 1 July 2026: the gap in known bugs fixed, its 90% interval, a reading, and the two means.",
+   "note": ""
+  },
+  "before_after": {
+   "head": [
+    "setup",
+    "fixed",
+    "$ a PR"
+   ],
+   "rows": [
+    [
+     "Cheap",
+     "42.0 to 41.7, tie",
+     "0.35 to 0.35, tie"
+    ],
+    [
+     "Balanced (default)",
+     "53.7 to 52.7, tie",
+     "1.03 to 1.03, tie"
+    ],
+    [
+     "Thorough",
+     "58.0 to 58.0, tie",
+     "3.11 to 3.24, more"
+    ],
+    [
+     "Opus only",
+     "50.3 to 50.7, tie",
+     "1.37 to 1.39, tie"
+    ],
+    [
+     "Fan-out",
+     "55.7 to 56.7, tie",
+     "1.62 to 1.63, tie"
+    ]
+   ],
+   "pick": [],
+   "caption": "Each setup on the same fresh pull requests, before and after we tightened the rules: the earlier runs, then the runs on this page.",
+   "note": ""
+  },
+  "one_session_steps": {
+   "head": [
+    "setup",
+    "raised",
+    "proven",
+    "fixed",
+    "runs"
+   ],
+   "rows": [
+    [
+     "One Opus session with our rules",
+     "55.0",
+     "51.3",
+     "47.7",
+     3
+    ],
+    [
+     "The plain Opus session",
+     "52.0",
+     "-",
+     "50.0",
+     2
+    ]
+   ],
+   "pick": [],
+   "caption": "Known bugs a run on the final test: raised, proven and fixed, for one Opus session with our rules and the plain one.",
+   "note": "Raised is a known bug some finding named; proven is one whose proof passed the proof rule; the plain session has no proof step, so its raised is what it reported."
+  }
+ }
+}

@@ -69,7 +69,7 @@ async def main() -> None:
     secret = os.environ.get("ANTHROPIC_WORK_SECRET", "")
     token = sessions_token(secret) if secret else None
     # handle_item() prefers the token inside work_secret for every call it
-    # makes. `environment_key` is its required fallback credential: passing the
+    # makes. `environment_key` is its fallback credential, and passing the
     # token there too keeps any standing key out of this process. Left unset,
     # the SDK would read ANTHROPIC_ENVIRONMENT_KEY from the environment.
     credential = token or os.environ.get("ANTHROPIC_ENVIRONMENT_KEY", "")
@@ -80,11 +80,14 @@ async def main() -> None:
         )
     print(f"[runner] credential={'per-session token' if token else 'ENVIRONMENT KEY'}", flush=True)
 
+    # The bash tool starts in the workdir and fails if it is missing. Modal mounts
+    # a volume there. Daytona's image has no such directory.
+    os.makedirs(WORKDIR, exist_ok=True)
+
     async with AsyncAnthropic(auth_token=credential) as client:
         await client.beta.environments.work.worker(
             environment_key=credential,
             workdir=WORKDIR,
-            unrestricted_paths=True,
         ).handle_item(work_secret=secret or None)
 
 

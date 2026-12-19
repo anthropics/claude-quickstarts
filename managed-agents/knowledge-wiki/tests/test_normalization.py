@@ -1,7 +1,5 @@
-"""Offline tests for the notebook's document normalization functions."""
+"""Offline tests for the knowledge-wiki document normalizers."""
 
-import ast
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,38 +7,10 @@ from pathlib import Path
 from docx import Document
 from pptx import Presentation
 from pptx.util import Inches
-
-NOTEBOOK = (
-    Path(__file__).resolve().parents[1] / "distill_documents_into_knowledge_wiki.ipynb"
-)
-
-
-def load_normalizers():
-    notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
-    names = {"normalize_docx", "normalize_any"}
-    namespace = {"Path": Path}
-    for cell in notebook["cells"]:
-        if cell["cell_type"] != "code":
-            continue
-        source = "".join(cell["source"])
-        if not any(f"def {name}(" in source for name in names):
-            continue
-        definitions = [
-            node
-            for node in ast.parse(source).body
-            if isinstance(node, ast.FunctionDef) and node.name in names
-        ]
-        module = ast.Module(body=definitions, type_ignores=[])
-        # Load only these definitions, without executing notebook setup or API cells.
-        exec(compile(module, str(NOTEBOOK), "exec"), namespace)  # noqa: S102
-    return {name: namespace[name] for name in names}
+from utilities import normalize_any, normalize_docx
 
 
 class NormalizationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.normalizers = load_normalizers()
-
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
@@ -65,7 +35,7 @@ class NormalizationTests(unittest.TestCase):
         document.save(path)
 
         self.assertEqual(
-            self.normalizers["normalize_docx"](path),
+            normalize_docx(path),
             "# Quarter 1\n\n| Metric | Value |\n\n|---|---|\n\n"
             "| Q1 revenue | 100 |\n\n# Quarter 2\n\n| Metric | Value |\n\n"
             "|---|---|\n\n| Q2 revenue | 200 |\n\nEnd of report",
@@ -84,7 +54,7 @@ class NormalizationTests(unittest.TestCase):
         document.save(path)
 
         self.assertEqual(
-            self.normalizers["normalize_docx"](path),
+            normalize_docx(path),
             "# Quarter 1\n\nSummary\n\n| Metric | Value |\n\n|---|---|\n\n"
             "| Revenue | 100 |",
         )
@@ -107,7 +77,7 @@ class NormalizationTests(unittest.TestCase):
         presentation.save(path)
 
         self.assertEqual(
-            self.normalizers["normalize_any"](path),
+            normalize_any(path),
             "## Slide 1\nQuarterly results\n| Metric | Value |\n|---|---|\n"
             "| Revenue | 12345 |",
         )
@@ -123,7 +93,7 @@ class NormalizationTests(unittest.TestCase):
         presentation.save(path)
 
         self.assertEqual(
-            self.normalizers["normalize_any"](path),
+            normalize_any(path),
             "## Slide 1\nExisting text slide",
         )
 

@@ -1,0 +1,27 @@
+{
+ "what": "One live run of the default setup (balanced) in auto mode, on the 58 fresh pull requests with known bugs, with Claude Code's own classifier (CLAUDE_CODE_AUTO_MODE_SERVER=0). The three earlier runs of the default, on the same 58, ran in dontAsk mode.",
+ "setup": "balanced",
+ "permission_mode": "auto",
+ "pull_requests": 58,
+ "known_bugs": 73,
+ "fixed": 51,
+ "fixed_earlier_runs": [
+  57,
+  48,
+  53
+ ],
+ "shell_commands": 2682,
+ "shell_commands_denied_by_auto_mode": 0,
+ "usd_pr_crew": 1.26,
+ "usd_pr_crew_earlier_runs_range": [
+  1.2,
+  1.26
+ ],
+ "usd_pr_classifier": 0.74,
+ "classifier_note": "The requests of Claude Code's own classifier; by the docs, the server-side check is at no charge.",
+ "minutes_median": 5.7,
+ "minutes_median_earlier_runs_range": [
+  5,
+  7.3
+ ]
+}

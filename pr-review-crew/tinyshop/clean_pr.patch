@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: tinyshop <tinyshop@example.com>
+Date: Thu, 1 Jan 2026 00:00:00 +0000
+Subject: [PATCH] Catalog: show each product's weight
+
+People asked why postage jumps when they add a kettle. The catalog now shows each product's weight in grams, next to its price.
+---
+ tests/test_web_server.py   | 8 ++++++++
+ tinyshop/static/app.js     | 1 +
+ tinyshop/static/index.html | 2 +-
+ tinyshop/web.py            | 3 ++-
+ 4 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/tests/test_web_server.py b/tests/test_web_server.py
+index 5a5b351..242a9ea 100644
+--- a/tests/test_web_server.py
++++ b/tests/test_web_server.py
+@@ -37,6 +37,14 @@ def test_status_codes(live_shop):
+     assert live_shop.shop.store.metrics["internal_errors"] == 0
+ 
+ 
++def test_catalog_lists_weights(live_shop):
++    status, body = post(live_shop.url, "catalog", {})
++    assert status == 200
++    assert [(p["sku"], p["weight_grams"]) for p in body["products"]] == [
++        ("tea", 100), ("kettle", 1800), ("mug", 350), ("spoon", 20)
++    ]
++
++
+ def test_order_summary(live_shop):
+     status, body = post(live_shop.url, "order", {"order_id": "o005"})
+     assert status == 200
+diff --git a/tinyshop/static/app.js b/tinyshop/static/app.js
+index f66c10b..419a40b 100644
+--- a/tinyshop/static/app.js
++++ b/tinyshop/static/app.js
+@@ -98,6 +98,7 @@ async function drawCatalog() {
+     const row = $("catalog").insertRow();
+     cell(row, product.name);
+     cell(row, euros(product.unit_cents), true);
++    cell(row, `${product.weight_grams} g`, true);
+     cell(row, String(product.stock), true);
+     $("sku").add(new Option(product.name, product.sku));
+   }
+diff --git a/tinyshop/static/index.html b/tinyshop/static/index.html
+index 5c5451e..24c00aa 100644
+--- a/tinyshop/static/index.html
++++ b/tinyshop/static/index.html
+@@ -21,7 +21,7 @@
+ <section aria-labelledby="catalog-title">
+   <h2 id="catalog-title">Catalog</h2>
+   <table aria-labelledby="catalog-title">
+-    <thead><tr><th>Product</th><th class="num">Price</th><th class="num">In stock</th></tr></thead>
++    <thead><tr><th>Product</th><th class="num">Price</th><th class="num">Weight</th><th class="num">In stock</th></tr></thead>
+     <tbody id="catalog"></tbody>
+   </table>
+ </section>
+diff --git a/tinyshop/web.py b/tinyshop/web.py
+index 261b09e..62dac8f 100644
+--- a/tinyshop/web.py
++++ b/tinyshop/web.py
+@@ -87,7 +87,8 @@ def _summary(shop: Shop, order: Order) -> dict:
+ def catalog(shop: Shop, viewer: User, params: dict) -> dict:
+     products = sorted(shop.store.products.values(), key=lambda product: product.name)
+     return {"products": [
+-        {"sku": p.sku, "name": p.name, "unit_cents": p.unit_cents, "stock": shop.inventory.available(p.sku)}
++        {"sku": p.sku, "name": p.name, "unit_cents": p.unit_cents, "weight_grams": p.weight_grams,
++         "stock": shop.inventory.available(p.sku)}
+         for p in products
+     ]}
+ 
+-- 
+2.55.0
+

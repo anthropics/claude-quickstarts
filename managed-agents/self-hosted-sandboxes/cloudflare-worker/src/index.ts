@@ -27,7 +27,8 @@ const MAX_BODY_BYTES = 1024 * 1024;
 // These become Durable Object names and env values, so check their shape
 // before use even though they come from Anthropic's API.
 const SESSION_ID = /^sesn_[A-Za-z0-9]+$/;
-const WORK_ID = /^work_[A-Za-z0-9]+$/;
+// A session's work item carries the session's own ID.
+const WORK_ID = /^(?:work|sesn)_[A-Za-z0-9]+$/;
 const ENVIRONMENT_ID = /^env_[A-Za-z0-9]+$/;
 
 // Best-effort dedupe on the delivery's event id. This is one isolate's memory:
@@ -77,10 +78,11 @@ function errDetail(e: unknown): string {
 }
 
 /**
- * Drain the work queue. The TS `WorkPoller` long-polls and never returns on an
- * empty queue, but a Worker fetch handler must respond, so poll → ack until
- * empty here. The runner DO owns the lease (heartbeat + force-stop), so the
- * webhook never posts `stop`.
+ * Drain the work queue: poll → ack until empty, by hand rather than with the
+ * SDK's `WorkPoller` (`drain: true`), because a Worker fetch handler must
+ * respond promptly: this loop caps the batch, skips a stale-session 404, and
+ * stops on any other failure instead of backing off. The runner DO owns the
+ * lease (heartbeat + force-stop), so the webhook never posts `stop`.
  */
 async function drainWork(env: Env, client: Anthropic): Promise<{ spawned: object[]; complete: boolean }> {
   const spawned: object[] = [];

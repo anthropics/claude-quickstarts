@@ -4,7 +4,7 @@
 `EnvironmentWorker.handle_item()` does the whole per-session lifecycle:
 memory-store download to each store's `mount_path`, tool dispatch against
 the session's event stream, memory sync (a reconcile with the store every
-`memory_sync_interval`, default 30s, checked after each tool call, plus a
+`memory_sync_interval`, default 15s, checked after each tool call, plus a
 final one at a clean end and a bounded push-only flush on any exit), the
 work-item lease heartbeat, and the force-stop on exit. The file tools are
 confined to /workspace plus the memory mounts, and a store attached
@@ -66,11 +66,9 @@ async def main() -> None:
     client = AsyncAnthropic(auth_token=token)
     worker = EnvironmentWorker(client, workdir="/workspace")
     # handle_item reads ANTHROPIC_{WORK_ID,ENVIRONMENT_ID,SESSION_ID} from the
-    # environment and prefers the token inside work_secret for every call it
-    # makes. environment_key is its required fallback credential: passing the
-    # same token there keeps any standing key out of this process (left unset,
-    # the SDK would read ANTHROPIC_ENVIRONMENT_KEY from the environment).
-    await worker.handle_item(work_secret=secret, environment_key=token)
+    # environment and uses the token inside work_secret for every call it
+    # makes, so this process needs no environment key.
+    await worker.handle_item(work_secret=secret)
 
 
 if __name__ == "__main__":

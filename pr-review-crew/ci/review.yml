@@ -1,0 +1,196 @@
+# The review crew on each ready pull request from a branch of this repository (not Dependabot's, and not the
+# crew's own stacked pull requests, review-crew/pr-N, unless one goes into the default branch). A pull request into
+# another branch (a stacked pull request)
+# is reviewed against that branch, with crew.toml and its rules from the default branch. Five jobs:
+#   crew:    has the model key and a read-only token; runs the pull request's code only inside the sandbox.
+#   write:   has the write token, no key, and runs none of the pull request's code. It offers the fixes when
+#            offer_fixes is on (suggested changes or one stacked pull request; a person accepts them), records the
+#            mark (the check run "review-crew / mark": the head reviewed, how many people approve, the base and
+#            this run), updates the one comment, and in enforce mode asks for reviewers and sets the check
+#            "review-crew / people".
+#   recount: on each review, and on each edit of the pull request, counts approvals again (enforce mode).
+#   dismiss: on "/crew dismiss B2 reason" from someone with write access, lists the dismissal in the comment.
+#   queue:   in a merge queue, sets "review-crew / people" on the queue's commit when the pull request's own
+#            check passed (enforce mode). No key, and none of the pull request's code.
+# Observe mode, the default, keeps the crew's check green and changes nothing else but the comment and the mark. ci/README.md says what your
+# repository must set. Anyone who can push a branch can edit this workflow in their pull request, or add one on any
+# branch, read the key, ask for a wider token, and set the crew's check runs themselves: keep the key in an
+# environment with required reviewers, or use a workspace key with a low spend limit. Each push may spend up to the
+# crew's cap.
+name: review-crew
+on:
+  pull_request: { types: [opened, ready_for_review, reopened, synchronize, edited] } # never pull_request_target
+  pull_request_review: { types: [submitted, dismissed] }
+  issue_comment: { types: [created] }
+  merge_group: { types: [checks_requested] }
+permissions: {}
+concurrency:
+  group: "review-crew-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha }}-${{ github.event_name }}-${{ github.event.comment.id }}"
+  cancel-in-progress: false
+env:
+  CREW: trusted/tools/pr-crew # pipeline.py and its files, from the default branch, never from the pull request
+  BASE_SHA: ${{ github.event.pull_request.base.sha }} # what the author chose travels in variables and files,
+  BASE_REF: ${{ github.event.pull_request.base.ref }} # never pasted into a script
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+jobs:
+  crew:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft && github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !(startsWith(github.event.pull_request.head.ref, 'review-crew/pr-') &&
+        github.event.pull_request.base.ref != github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    outputs: { go: "${{ steps.since.outputs.go }}" } # false: an edit that left the base as it was
+    permissions: { contents: read, pull-requests: read, checks: read, actions: read } # actions: the earlier run's report
+    # environment: crew-key # an environment with required reviewers keeps the key from a pull request that edits this file
+    steps:
+      - uses: actions/checkout@v6
+        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -r "$CREW/requirements.txt" # the crew's own requirements, enough to decide whether to go on
+      - name: Find the last head the crew reviewed to the end on this base, and the run that holds its last report
+        id: since
+        env: { GH_TOKEN: "${{ github.token }}", CREW_APP_SLUG: "${{ vars.CREW_APP_SLUG }}", ACTION: "${{ github.event.action }}" }
+        run: python "$CREW/ci/state.py" since --pr "$PR" --base "$BASE_REF" --action "$ACTION" --head "$HEAD_SHA" --with-run >> "$GITHUB_OUTPUT"
+      - name: Keep a failed review failed (an edit's run must not turn this job green on the same head)
+        if: steps.since.outputs.go == 'false' && steps.since.outputs.red == 'true'
+        run: |
+          echo "The crew's last review of this head failed. An edit does not change that."
+          exit 1
+      - uses: actions/checkout@v6 # the pull request, as data
+        if: steps.since.outputs.go == 'true'
+        with: { ref: "${{ github.event.pull_request.head.sha }}", path: head, fetch-depth: 0, persist-credentials: false }
+      - name: Install bubblewrap for the crew's sandbox, and your project's test dependencies
+        if: steps.since.outputs.go == 'true'
+        run: |
+          # your tests' dependencies, from the default branch's checkout (never the pull request's): change for your project
+          if [ -f trusted/requirements-dev.txt ]; then pip install -q -r trusted/requirements-dev.txt; fi
+          if [ -f trusted/requirements-dev.txt ] && grep -qi playwright trusted/requirements-dev.txt; then
+            python -m playwright install --with-deps chromium # page tests need a browser
+          fi
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends bubblewrap ripgrep
+          sudo sysctl -qew kernel.apparmor_restrict_unprivileged_userns=0 # Ubuntu 24.04: let bubblewrap make user namespaces
+      - uses: actions/download-artifact@v4 # the earlier report, read as untrusted data: that run ran the pull request's code
+        if: steps.since.outputs.go == 'true' && steps.since.outputs.run != ''
+        continue-on-error: true # gone after its retention days: then the crew reviews the whole pull request
+        with: { name: crew-report, path: "${{ runner.temp }}/earlier", run-id: "${{ steps.since.outputs.run }}", github-token: "${{ github.token }}" }
+      - name: Read the dismissals and the mode
+        if: steps.since.outputs.go == 'true'
+        id: settings
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          python "$CREW/ci/state.py" dismissals --pr "$PR" > "$RUNNER_TEMP/dismissed.json"
+          python "$CREW/ci/state.py" settings --config trusted/crew.toml >> "$GITHUB_OUTPUT"
+      - name: Run the crew (exit 0 nothing at or over the score line, 1 a finding at or over it, 2 stopped, 3 the cap)
+        if: steps.since.outputs.go == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SINCE: ${{ steps.since.outputs.since }}
+          MODE: ${{ steps.settings.outputs.mode }}
+        run: |
+          jq -j '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/body.md"
+          earlier=() since="" # no earlier report: the whole pull request is reviewed
+          if [ -f "$RUNNER_TEMP/earlier/report.json" ]; then earlier=(--earlier "$RUNNER_TEMP/earlier") since="$SINCE"; fi
+          stop=$(openssl rand -hex 16) # nothing printed until the end line can run a workflow command
+          echo "::stop-commands::$stop"
+          code=0
+          python "$CREW/pipeline.py" --repo head --base "$BASE_SHA" --head "$HEAD_SHA" --out out --since "$since" \
+            --settings-from "$(git -C trusted rev-parse HEAD)" --dismissed "$RUNNER_TEMP/dismissed.json" "${earlier[@]}" \
+            --title="$(jq -j .pull_request.title "$GITHUB_EVENT_PATH")" --body-file "$RUNNER_TEMP/body.md" || code=$?
+          echo "::$stop::"
+          if [ "$MODE" = enforce ]; then exit "$code"; fi
+          case "$code" in # observe mode: green whatever the crew found
+            0 | 1) ;;
+            3) echo "::warning title=review-crew::The crew reached its cap before it finished. Observe mode keeps this check green." ;;
+            *) echo "::warning title=review-crew::The crew stopped before it finished (exit $code). Observe mode keeps this check green." ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.since.outputs.go != 'false'
+        with: { name: crew-report, path: "out/comment.md\nout/report.json\nout/fixes/\nout/tests/", if-no-files-found: ignore, retention-days: 30 }
+  write:
+    needs: crew
+    if: ${{ !cancelled() && needs.crew.result != 'skipped' && needs.crew.outputs.go != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write, pull-requests: write, checks: write }
+    steps:
+      - uses: actions/checkout@v6
+        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
+      - uses: actions/checkout@v6 # the pull request as data: the stacked branch starts here; nothing in it runs
+        with: { ref: "${{ github.event.pull_request.head.sha }}", path: head, fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -r "$CREW/requirements.txt"
+      - uses: actions/download-artifact@v4
+        continue-on-error: true # a run that stopped early uploaded nothing
+        with: { name: crew-report, path: "${{ runner.temp }}/report" }
+      - name: Offer the fixes (when offer_fixes is on) as suggested changes or one stacked pull request, for a person to accept
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p "$RUNNER_TEMP/report"
+          python "$CREW/ci/deliver.py" land --report "$RUNNER_TEMP/report" --pr "$PR" --head "$HEAD_SHA" --repo-dir head \
+            --trusted trusted > "$RUNNER_TEMP/landed.md" ||
+            echo "The fixes were not offered: see this run's log." > "$RUNNER_TEMP/landed.md"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          printf '\n_Proof tests, report.json and the fixes are in the artifact crew-report of [this run](%s)._\n' "$run" >> "$RUNNER_TEMP/landed.md"
+      - name: Post or update the crew's one comment, marked with the head it reviewed
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          python "$CREW/ci/state.py" comment --pr "$PR" --report "$RUNNER_TEMP/report" --head "$HEAD_SHA" --base "$BASE_REF" \
+            --extra "$RUNNER_TEMP/landed.md"
+      - name: People (enforce mode only) ask for reviewers and set the approvals check
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python "$CREW/ci/state.py" people --pr "$PR" --config trusted/crew.toml --ask
+  recount:
+    if: >-
+      (github.event_name == 'pull_request_review' || github.event.action == 'edited') &&
+      github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !(startsWith(github.event.pull_request.head.ref, 'review-crew/pr-') &&
+        github.event.pull_request.base.ref != github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, pull-requests: read, checks: write }
+    steps:
+      - uses: actions/checkout@v6
+        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -r "$CREW/requirements.txt"
+      - name: Count approvals again, or wait for the crew after a retarget (enforce mode only)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python "$CREW/ci/state.py" people --pr "$PR" --config trusted/crew.toml
+  dismiss:
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/crew dismiss ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, pull-requests: write } # edits the crew's one comment
+    steps:
+      - uses: actions/checkout@v6
+        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -r "$CREW/requirements.txt"
+      - name: List the dismissal in the crew's comment, if its author has write access
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python "$CREW/ci/state.py" dismiss
+  queue:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, pull-requests: read, checks: write }
+    steps:
+      - uses: actions/checkout@v6 # the default branch only: the queue's commit holds the pull request's code
+        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -r "$CREW/requirements.txt"
+      - name: Set the people check on the queue's commit when the pull request's own check passed (enforce mode only)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python "$CREW/ci/state.py" queue --config trusted/crew.toml
