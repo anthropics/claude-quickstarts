@@ -488,6 +488,8 @@ export default function AIChat() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter that commits IME composition (Korean, Japanese, Chinese input) is not a send.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (input.trim() || currentUpload) {
