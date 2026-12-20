@@ -275,6 +275,9 @@ function Trip({ boot, onNewTrip }: { boot: Boot; onNewTrip: (model?: string) => 
                   el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
                 }}
                 onKeyDown={(e) => {
+                  // Enter that commits IME composition (Korean, Japanese,
+                  // Chinese input) is not a send.
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     submit(input);
