@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -579,6 +580,35 @@ def test_a_command_cannot_change_how_process_1_is_scheduled_but_can_change_itsel
     assert tools == ["a", "b", "124"], tools
 
 
+def test_only_a_root_callers_jail_covers_the_autogroup_file(tmp_path, monkeypatch):
+    pr, s = session(tmp_path)
+    pr.sandbox = True
+    monkeypatch.setattr(sandbox, "installed", lambda name: "/usr/bin/bwrap")
+    monkeypatch.setattr(os.path, "exists", lambda p, real=os.path.exists: True if str(p) == "/proc/self/autogroup" else real(p))
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert "/proc/1/autogroup" in sandbox.isolated(pr, ["true"], tmp_path)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)  # process 1 is not dumpable: such a jail cannot write it
+    assert "/proc/1/autogroup" not in sandbox.isolated(pr, ["true"], tmp_path)
+
+
+@needs_bwrap
+def test_a_test_that_mounts_its_own_proc_runs_in_a_jail_of_a_caller_that_is_not_root(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("a root caller's jail covers a file of its /proc, which keeps a nested sandbox from mounting its own")
+    if not shutil.which("unshare"):
+        pytest.skip("unshare is not installed")
+    pr, s = session(tmp_path)
+    pr.sandbox = True
+    plain = [sandbox.installed("bwrap"), "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid", "--unshare-net",
+             "unshare", "-Urpf", "--mount-proc", "true"]
+    if subprocess.run(plain, capture_output=True, timeout=60, env=sandbox.scrubbed_env(pr.home)).returncode:  # noqa: S603
+        pytest.skip("this machine lets no bubblewrap sandbox make a user namespace inside it")
+    probe = "import subprocess; print(subprocess.run(['unshare', '-Urpf', '--mount-proc', 'true']).returncode)"
+    said = subprocess.run(sandbox.isolated(pr, [sys.executable, "-c", probe], tmp_path), capture_output=True, text=True,  # noqa: S603
+                          timeout=60, env=sandbox.scrubbed_env(pr.home))
+    assert said.stdout.split() == ["0"], said.stderr
+
+
 def test_a_shell_that_has_ended_but_is_not_yet_reaped_counts_as_gone(tmp_path):
     p = subprocess.Popen(["true"])  # noqa: S607
     time.sleep(0.3)  # ended, not reaped
@@ -845,3 +875,139 @@ def test_git_and_the_jails_get_only_paths_absolute_folders(tmp_path, monkeypatch
     monkeypatch.setenv("PATH", ".:bin:/usr/bin")
     assert checks.git_env(tmp_path)["PATH"] == "/usr/bin"
     assert all(os.path.isabs(p) for p in sandbox.scrubbed_env(tmp_path / "h")["PATH"].split(os.pathsep))
+
+
+def test_a_guard_that_fails_ends_its_call(tmp_path, monkeypatch):
+    import pipeline  # noqa: PLC0415
+
+    pr, s = session(tmp_path)
+    monkeypatch.setattr(sandbox, "auto_mode", lambda: False)
+    real = sandbox.alone
+    monkeypatch.setattr(sandbox, "alone", lambda s, me, pr=None: real(s, me, most=0.3, pr=pr))
+    s.update(cwd=tmp_path, tools=["Read"], turns=10)
+    before = pipeline.guard(pr, s)["PreToolUse"][0].hooks[0]
+    monkeypatch.setattr(sandbox, "refusal", lambda *a: (_ for _ in ()).throw(RuntimeError("a link loop")))
+
+    async def go():
+        call = {"tool_name": "Read", "tool_input": {"file_path": "a.py"}, "cwd": str(tmp_path)}
+        with pytest.raises(RuntimeError):
+            await before(call, "t1", None)
+        monkeypatch.setattr(sandbox, "refusal", lambda *a: (None,))
+        return (await before(call, "t2", None) or {}).get("hookSpecificOutput", {}).get("permissionDecision")
+
+    assert asyncio.run(go()) != "deny"
+
+def test_with_the_sandbox_off_the_end_of_a_query_still_takes_an_unclaimed_ticket(tmp_path):
+    pr, s = session(tmp_path)  # sandbox=False
+    s["tmp"] = tmp_path / "tmp"
+    folder = sandbox.marks_of(pr, None, s["tmp"])
+    folder.mkdir(parents=True, exist_ok=True)
+    ticket = folder / "call-1"  # allowed by the guard, not yet claimed by its shell
+    s["in_flight"] = {"c1": {"at": time.monotonic(), "ticket": ticket}}
+    assert sandbox.commands_ended(pr, s)
+    assert ticket.is_dir()  # taken here: a late shell can no longer run the command
+
+
+def clock_with(monkeypatch, put_together, stopped=True):
+    """within_minutes past its clock, with put_together as given; write hands back what it got."""
+    import report  # noqa: PLC0415
+
+    monkeypatch.setattr(report, "kill_children", lambda pr: [], raising=False)
+
+    def stop_children(pr, jails=None):
+        pr.stuck = pr.stuck or not stopped  # as a jail that did not end marks the run
+        return stopped
+
+    monkeypatch.setattr(report, "stop_children", stop_children)
+    for name in ("finish", "close_runtime", "scrub_out"):
+        monkeypatch.setattr(report, name, lambda *a: None)
+    monkeypatch.setattr(report, "write", lambda pr, got: ("written", got))
+    monkeypatch.setattr(report, "put_together", put_together)
+    return report
+
+
+def test_a_jail_that_does_not_end_while_the_fixes_are_put_together_after_the_clock_still_writes_the_report(monkeypatch):
+    async def put_together(pr, fixing):
+        raise sandbox.Stopped("a jail did not end after its command, so this step stops")
+
+    report = clock_with(monkeypatch, put_together)
+    pr = NS(minutes=0.002, calls=[], era=0, incomplete=[], findings={}, together=None, out=None, stuck=False)
+    assert asyncio.run(report.within_minutes(pr, asyncio.sleep(10))) == ("written", None)
+    assert any("jail did not end" in line for line in pr.incomplete)
+
+
+@pytest.mark.parametrize("stuck", [True, False])
+def test_after_the_clock_a_report_with_nothing_put_together_leaves_no_earlier_combined_patch(tmp_path, monkeypatch, stuck):
+    async def put_together(pr, fixing):
+        await asyncio.sleep(10)  # past its own bound when the run is not stuck
+
+    report = clock_with(monkeypatch, put_together, stopped=not stuck)
+    monkeypatch.setattr(report.asyncio, "wait_for", fast_wait_for(report.asyncio.wait_for))
+    (tmp_path / "fixes").mkdir()
+    (tmp_path / "fixes" / "together.patch").write_text("an earlier build")
+    pr = NS(minutes=0.002, calls=[], era=0, incomplete=[], findings={}, together=None, out=tmp_path, stuck=False)
+    assert asyncio.run(report.within_minutes(pr, asyncio.sleep(10))) == ("written", None)
+    assert not (tmp_path / "fixes" / "together.patch").exists()
+
+
+def fast_wait_for(wait_for):
+    async def shorter(work, seconds):
+        return await wait_for(work, min(seconds, 0.3))
+
+    return shorter
+
+
+def test_a_jail_seen_ended_stays_ended_when_its_process_id_and_namespace_number_come_back(tmp_path, monkeypatch):
+    later = subprocess.Popen(["sleep", "60"])  # noqa: S607 - the same process id and namespace number, used again
+    try:
+        names(tmp_path / "jail", later.pid)
+        names(tmp_path / "other", later.pid)
+        with monkeypatch.context() as m:  # first seen in another namespace: that jail has ended
+            m.setattr(sandbox.os, "readlink", lambda path: "pid:[0]")
+            assert sandbox.jail_alive(tmp_path / "jail") is None
+        assert sandbox.jail_alive(tmp_path / "jail") is None
+        assert sandbox.jail_alive(tmp_path / "other") == (later.pid, True)  # never seen ended
+    finally:
+        later.kill()
+        later.wait()
+
+
+def test_a_wall_clock_step_does_not_make_a_live_jail_count_as_ended(tmp_path):
+    live = subprocess.Popen(["sleep", "60"])  # noqa: S607
+    try:
+        names(tmp_path / "jail", live.pid)
+        old = time.time() - 3600  # as if the clock stepped an hour ahead while the jail ran
+        os.utime(tmp_path / "jail", (old, old))
+        assert sandbox.jail_alive(tmp_path / "jail") == (live.pid, True)
+    finally:
+        live.kill()
+        live.wait()
+
+
+def test_a_file_not_yet_written_is_never_remembered_as_ended(tmp_path):
+    live = subprocess.Popen(["sleep", "60"])  # noqa: S607
+    try:
+        (tmp_path / "jail").write_text("")
+        assert sandbox.jail_alive(tmp_path / "jail") is None
+        names(tmp_path / "jail", live.pid)
+        assert sandbox.jail_alive(tmp_path / "jail") == (live.pid, True)
+    finally:
+        live.kill()
+        live.wait()
+
+
+def test_with_the_sandbox_off_a_claimed_command_does_not_hold_up_the_end_of_a_query(tmp_path):
+    pr, s = session(tmp_path)  # sandbox=False: no jail, the CLI's own command
+    s["tmp"] = tmp_path / "tmp"
+    ticket = sandbox.marks_of(pr, None, s["tmp"]) / f"call-{os.urandom(8).hex()}"  # the folder is shared
+    ticket.mkdir(parents=True)
+    live = subprocess.Popen(["sleep", "30"])  # noqa: S607
+    try:
+        (ticket / "pid").write_text(str(live.pid))
+        s["in_flight"] = {"c1": {"at": time.monotonic(), "ticket": ticket}}
+        began = time.monotonic()
+        assert sandbox.commands_ended(pr, s)
+        assert not pr.stuck and time.monotonic() - began < 2
+    finally:
+        live.kill()
+        live.wait()

@@ -18,6 +18,7 @@ from repo import check, close_runtime, finish, from_command_line
 from sandbox import (
     ERA,
     JAIL_BOUND,
+    Stopped,
     kill_children,
     own_thread,
     scrub_out,
@@ -291,6 +292,11 @@ async def within_minutes(pr, work):
         except TimeoutError:
             await own_thread(stop_children, pr)
             got = None
+        except Stopped as stop:  # a test's jail did not end while they were put together
+            pr.incomplete.append(str(stop))
+            got = None
+        if got is None and pr.out is not None:  # the report says none was put together, so no earlier copy stays
+            (pr.out / "fixes" / "together.patch").unlink(missing_ok=True)
         ERA.reset(era)
         return write(pr, got)
     finally:

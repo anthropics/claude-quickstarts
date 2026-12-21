@@ -47,6 +47,15 @@ def test_the_cli_loads_code_only_by_absolute_names(tmp_path, monkeypatch):
     looked = subprocess.run(["true"], cwd=tmp_path, env=os.environ | env | {"LD_DEBUG": "libs"}, capture_output=True, text=True)  # noqa: S607
     assert "lib2/" not in looked.stderr and "search path=lib" not in looked.stderr
 
+def test_the_cli_keeps_only_node_flags_that_load_nothing(monkeypatch):
+    monkeypatch.setenv("NODE_OPTIONS", "--use-system-ca --require ./p.js --max-old-space-size=4096 -r q.js --import=x.mjs --use-openssl-ca")
+    monkeypatch.setenv("BUN_OPTIONS", "--preload ./p.ts --use-bundled-ca '--use-system-ca' --max-old-space-size=../x --max-old-space-size=512")
+    env = sandbox.agent_env(NS(sandbox=False), "claude-opus-5-5")
+    assert env["NODE_OPTIONS"] == "--use-system-ca --max-old-space-size=4096 --use-openssl-ca"
+    assert env["BUN_OPTIONS"] == "--use-bundled-ca --max-old-space-size=512"
+    monkeypatch.setenv("NODE_OPTIONS", "--loader ./l.mjs")
+    assert sandbox.agent_env(NS(sandbox=False), "claude-opus-5-5")["NODE_OPTIONS"] == ""
+
 
 @pytest.mark.parametrize("shell", ["bash", "zsh"])
 def test_the_clis_login_shell_reads_no_start_up_file_of_the_users(tmp_path, monkeypatch, shell):

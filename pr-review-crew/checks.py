@@ -36,7 +36,6 @@ from repo import (
     where_found,
 )
 from sandbox import (
-    CLI_RUNS,
     GIT_SAFETY,
     PROOF_SECONDS,
     SAFE_PATH,
@@ -66,6 +65,7 @@ from sandbox import (
     shown,
     suite_passed,
     test_place,
+    tested_copy,
 )
 
 
@@ -601,24 +601,6 @@ def fix_copy(pr, ref: str, start=None, proof=None, fresh: bool = True) -> Path:
         pr.read_only.append(old)
         pr.before[ref] = snapshot(tree)
     return tree
-
-
-def tested_copy(pr, tree: Path, dest: Path) -> Path:
-    """A copy of tree for our code's tests, with head's own .claude link or scheduled-task files back
-    in it: clear_for_cli takes them out of the folders where a CLI runs, and the pull request's tests
-    may read them."""
-    fresh_copy(tree, dest)
-    link = pr.head_dir / ".claude"
-    if link.is_symlink() and not os.path.lexists(dest / ".claude"):
-        (dest / ".claude").symlink_to(os.readlink(link))  # export kept it: it leads inside the copy
-    for rel in CLI_RUNS:
-        if is_plain_file(pr.head_dir, rel) and not os.path.lexists(dest / rel):
-            try:
-                inside(dest, rel).parent.mkdir(parents=True, exist_ok=True)
-                inside(dest, rel).write_bytes(inside(pr.head_dir, rel).read_bytes())
-            except ValueError:  # a path that leads outside the copy: that file stays out
-                continue
-    return dest
 
 
 def snapshot(root: Path) -> dict:

@@ -979,8 +979,15 @@ def guard(pr, s, protected=(), own=None, shell_most=None, warn=False):
     there (sandbox.session_prefix)."""
 
     async def before(call, tool_use_id, context):
-        tool, given, cwd = call["tool_name"], call["tool_input"], call["cwd"]
-        me, ticket = tool_use_id or call.get("tool_use_id"), None
+        me = tool_use_id or call.get("tool_use_id")
+        try:
+            return await check(call, me)
+        except BaseException:  # the call is blocked: it has ended, so no later call waits on it
+            sandbox.result_came(s, me)
+            raise
+
+    async def check(call, me):
+        tool, given, cwd, ticket = call["tool_name"], call["tool_input"], call["cwd"], None
         if (own is None or tool == "Bash") and not await sandbox.alone(s, me, pr=pr):  # one command at a time, each
             # after the session's earlier jails have ended; and where its commands write its file tools' folder,
             # one call of any kind

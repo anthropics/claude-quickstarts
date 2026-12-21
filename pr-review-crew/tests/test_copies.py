@@ -218,3 +218,43 @@ def test_our_git_finds_no_repository_in_a_copy_that_looks_like_one(tmp_path):
     for name in ("refs", "objects"):
         (tmp_path / name).mkdir()
     assert solo.git(tmp_path, "rev-parse", "--git-dir").returncode != 0
+
+
+READS_TASKS = {"ref": "B2", "path": "tests/test_crew_b2.py", "source": "import pathlib\nfrom app import f\n\n\n"
+               "def test_b2():\n    assert pathlib.Path('.claude/scheduled_tasks.json').exists()\n    assert f(2) == 4\n"}
+
+
+@pytest.mark.skipif(not sandbox.installed("bwrap"), reason="needs bubblewrap")
+def test_a_proof_run_again_on_a_fix_copy_sees_the_scheduled_tasks(tmp_path):
+    pr = repo.start(reads_its_own_settings(tmp_path), "main", "pr", tmp_path / "out")
+    try:
+        tree = checks.fix_copy(pr, "B1", None, PROOF)
+        (tree / "app.py").write_text(FIXED)
+        assert checks.proof_passes_on(pr, {"ref": "B2", "proof": READS_TASKS}, tree)
+    finally:
+        repo.finish(pr)
+
+
+def test_a_link_that_cannot_be_made_is_left_out(tmp_path):
+    copy = export(tmp_path, {b"app.py": ("100644", b"x = 1\n"), b"odd": ("120000", b"app\0.py")})
+    assert (copy / "app.py").read_text() == "x = 1\n" and not os.path.lexists(copy / "odd")
+
+
+
+def test_the_review_test_on_base_does_not_see_the_pull_requests_cli_files(tmp_path, monkeypatch):
+    head, base = tmp_path / "head", tmp_path / "base"
+    (head / ".claude").mkdir(parents=True)
+    (head / ".claude" / "loop.md").write_text("from the pull request\n")
+    base.mkdir()
+    seen = {}
+
+    def run_tests(pr, copy, paths, test, seconds):
+        seen[copy.name] = os.path.lexists(copy / ".claude" / "loop.md")
+        return sandbox.TestRun(0)
+
+    monkeypatch.setattr(sandbox, "run_tests", run_tests)
+    monkeypatch.setattr(sandbox, "only_file", lambda r, path: r)
+    pr = NS(head_dir=head, base_dir=base, out=tmp_path / "out", config=NS(test="pytest"))
+    sandbox.run_test_file(pr, base, "tests/test_x.py", "def test_x(): pass\n", name="on-base")
+    sandbox.run_test_file(pr, head, "tests/test_x.py", "def test_x(): pass\n", name="on-head")
+    assert seen == {"on-base": False, "on-head": True}
