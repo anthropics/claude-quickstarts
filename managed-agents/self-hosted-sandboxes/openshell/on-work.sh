@@ -260,6 +260,9 @@ fi
 # either. It is still in the worker's memory, and the agent runs as the same
 # user, so assume the agent can read it. The IDs are not secrets.
 #
+# The worker reads the token from /dev/fd/0, not /dev/stdin: a MicroVM
+# sandbox's /dev has the fd directory but no stdin link.
+#
 # --no-login-shell matters: $HOME is /workspace, which the agent writes and
 # which outlives the work item. A login shell would run the agent's .profile
 # with the next work item's token waiting on stdin.
@@ -276,7 +279,7 @@ printf %s "$secret" | openshell sandbox exec \
   --env "ANTHROPIC_ENVIRONMENT_ID=${ANTHROPIC_ENVIRONMENT_ID}" \
   --env "ANTHROPIC_WORK_ID=${ANTHROPIC_WORK_ID}" \
   -- /usr/local/bin/ant beta:worker run \
-    --work-secret-file /dev/stdin \
+    --work-secret-file /dev/fd/0 \
     --workdir /workspace \
     --max-idle "$SANDBOX_MAX_IDLE" \
     --log-format text &

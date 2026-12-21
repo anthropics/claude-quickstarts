@@ -309,7 +309,8 @@ that session's worker. Each sandbox holds only a token
 The token arrives inside the work item's `secret`, which bundles it with other
 tokens the worker does not use. `on-work.sh` keeps the one, drops the rest,
 and `ant beta:worker run` reads the result from `--work-secret-file
-/dev/stdin`. The `ant` that reads it is the copy in the image, which the
+/dev/fd/0`, the worker's standard input (a MicroVM sandbox has `/dev/fd` but
+no `/dev/stdin`). The `ant` that reads it is the copy in the image, which the
 `Dockerfile` pins at 2.0.0. The token is never in a file, on a command line, in
 the sandbox definition the gateway stores, or in the worker's environment.
 
