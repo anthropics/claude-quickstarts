@@ -1,5 +1,0 @@
-claude-agent-sdk==0.2.192  # the measured runs used 0.2.181, as GUIDE.md says
-anthropic==2.13.0  # Claude Managed Agents (CREW_RUNTIME=managed)
-pytest==9.2.0
-playwright==1.63.0  # tinyshop's page tests
-python-dotenv==1.2.4  # ANTHROPIC_API_KEY from a .env file
