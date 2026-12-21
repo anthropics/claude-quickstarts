@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { z, type ZodRawShape } from "zod";
 import * as managedAgents from "./managed-agents";
@@ -48,14 +48,16 @@ const eventId = z.string().regex(EVENT_ID, "must look like sevt_...");
  */
 type Scope = "agent" | "session" | "listing";
 
-/** Register all nine tools on an MCP server. Shared by the stdio and HTTP entrypoints. */
-export function registerTools(server: McpServer) {
+/** Build an MCP server with all nine tools. Shared by the stdio and HTTP entrypoints. */
+export function createServer() {
+  const server = new McpServer({ name: "managed-agents-mcp", version: "0.1.0" });
+
   function tool<S extends ZodRawShape>(
     name: string,
     scope: Scope,
     description: string,
     shape: S,
-    handler: (args: z.objectOutputType<S, z.ZodTypeAny>) => Promise<unknown>,
+    handler: (args: z.infer<z.ZodObject<S>>) => Promise<unknown>,
   ) {
     // Catch a mislabelled tool when the server starts, not when it is called.
     if (scope === "agent" && !("agent_id" in shape)) throw new Error(`${name}: scope "agent" needs an agent_id`);
@@ -64,7 +66,7 @@ export function registerTools(server: McpServer) {
       throw new Error(`${name}: a tool that takes an ID cannot have scope "listing"`);
     }
 
-    server.tool(name, description, shape, (async (args: z.objectOutputType<S, z.ZodTypeAny>) => {
+    server.registerTool(name, { description, inputSchema: z.object(shape) }, async (args) => {
       try {
         const ids = args as { agent_id?: string; session_id?: string };
         if (scope === "agent") assertAgentAllowed(ids.agent_id ?? "");
@@ -77,7 +79,7 @@ export function registerTools(server: McpServer) {
         console.error(`[managed-agents-mcp] ${name} failed: ${message}`);
         return failure(message);
       }
-    }) as never);
+    });
   }
 
   // --- Tier 1: 1:1 session primitives -------------------------------------
@@ -171,4 +173,10 @@ export function registerTools(server: McpServer) {
     },
     ({ session_id, timeout_sec }) => managedAgents.waitForIdle(session_id, timeout_sec),
   );
+
+  return server;
 }
+
+// The SDK doesn't call createServer until a client connects. Call it once now so
+// that a mislabelled tool throws at startup.
+createServer();

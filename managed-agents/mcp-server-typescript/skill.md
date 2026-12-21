@@ -73,7 +73,7 @@ Same tools, but the server runs at a public URL and claude.ai connects to it as 
    bun run http   # http://127.0.0.1:3000/mcp
    ```
    To test through a tunnel (ngrok, cloudflared), add the tunnel's hostname to `ALLOWED_HOSTS`. The server answers 421 to any `Host` header it wasn't told about.
-3. **Deploy**: the `Dockerfile` targets Fly, Railway, Render, and Cloud Run. Set `ANTHROPIC_API_KEY`, `CLAUDE_ENVIRONMENT_ID`, `MANAGED_AGENTS_MCP_TOKEN`, `ALLOWED_HOSTS`, and `ALLOWED_AGENT_IDS` as secrets on the platform. The image sets `HOST=0.0.0.0`, and the server will not start on a non-loopback host until `ALLOWED_HOSTS` names the public hostname. Terminate TLS in front of it. Cloudflare Workers also works: `WebStandardStreamableHTTPServerTransport` is fetch-native, so swap `process.env` for `env` and `Bun.serve` for `export default { fetch }`.
+3. **Deploy**: the `Dockerfile` targets Fly, Railway, Render, and Cloud Run. Set `ANTHROPIC_API_KEY`, `CLAUDE_ENVIRONMENT_ID`, `MANAGED_AGENTS_MCP_TOKEN`, `ALLOWED_HOSTS`, and `ALLOWED_AGENT_IDS` as secrets on the platform. The image sets `HOST=0.0.0.0`, and the server will not start on a non-loopback host until `ALLOWED_HOSTS` names the public hostname. Terminate TLS in front of it. Cloudflare Workers also works: `createMcpHandler` is fetch-native, so swap `process.env` for `env` and `Bun.serve` for `export default { fetch }`.
 4. **claude.ai → Settings → Connectors → Add custom connector**:
 
    | Field | Value |
@@ -133,7 +133,7 @@ Browser claude.ai can't spawn a local process, so stdio only works with Claude D
 
 `wait_for_idle` blocks, and the deadline is real: a timer drops the stream at `timeout_sec` even if the session emits nothing. If the agent runs for minutes (big repo clone, many tool calls), the MCP client may time out the tool call first. Mitigations: pass a smaller `timeout_sec` and loop (`status: "timeout"` comes with `last_event_id`, so call again), or have Claude poll `get_session` + `list_events(after_id=...)`.
 
-Over HTTP there is a second clock. Nothing is written to the response while the agent works, and Bun closes a connection that has been silent for `idleTimeout` seconds (10 by default). Proxies and load balancers do the same. `src/server-http.ts` sets the transport's SSE keep-alive comment to every 5 seconds and Bun's `idleTimeout` to 30, so a quiet wait survives. If a proxy in front of your deploy still cuts long calls, its own idle timeout is shorter than 5 seconds or it buffers SSE.
+Over HTTP there is a second clock. Nothing is written to the response while the agent works, and Bun closes a connection that has been silent for `idleTimeout` seconds (10 by default). Proxies and load balancers do the same. `src/server-http.ts` streams tool calls as SSE (`responseMode: "sse"`). It sets the keep-alive comment to every 5 seconds and Bun's `idleTimeout` to 30, so a quiet wait survives. If a proxy in front of your deploy still cuts long calls, its own idle timeout is shorter than 5 seconds or it buffers SSE.
 
 ### Billing
 

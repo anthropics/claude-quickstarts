@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.0.0",
-    "@modelcontextprotocol/sdk": "^1.22.0",
-    "zod": "^3.25.0"
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "@types/bun": "latest",
