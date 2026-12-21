@@ -1,12 +1,11 @@
 #!/usr/bin/env bun
 // Streamable HTTP transport, for claude.ai custom connectors or any remote MCP
-// client. Web-standard Request/Response, so the handler also runs on Node 18+,
+// client. Web-standard Request/Response, so the handler also runs on Node 20+,
 // Deno, and (with env plumbing) Cloudflare Workers.
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { allowedAgentIds } from "./scope";
-import { registerTools } from "./tools";
+import { createServer } from "./tools";
 
 const MIN_TOKEN_CHARS = 32;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -63,21 +62,20 @@ function authorized(req: Request): boolean {
 const KEEP_ALIVE_MS = 5_000;
 const IDLE_TIMEOUT_SEC = 30;
 
-// Stateless mode (no sessionIdGenerator): each HTTP request gets its own
-// McpServer + transport. Fine because the tools themselves are stateless.
-// The calling model holds the session_id across turns.
-async function newTransport() {
-  const server = new McpServer({ name: "managed-agents-mcp", version: "0.1.0" });
-  registerTools(server);
-  const transport = new WebStandardStreamableHTTPServerTransport({ keepAliveMs: KEEP_ALIVE_MS });
-  await server.connect(transport);
-  return transport;
-}
+// Stateless: each HTTP request gets its own McpServer. Fine because the tools
+// themselves are stateless. The calling model holds the session_id across turns.
+const handler = createMcpHandler(createServer, {
+  // By default, clients on protocol 2026-07-28 get a plain JSON response,
+  // which can't carry keep-alives.
+  responseMode: "sse",
+  keepAliveMs: KEEP_ALIVE_MS,
+  // Covers chunked bodies with no Content-Length, which Bun's own limit can miss.
+  maxRequestBodySize: MAX_BODY_BYTES,
+});
 
 Bun.serve({
   port: PORT,
   hostname: HOST,
-  // Enforced by the runtime, so it also covers chunked bodies with no Content-Length.
   maxRequestBodySize: MAX_BODY_BYTES,
   idleTimeout: IDLE_TIMEOUT_SEC,
   async fetch(req) {
@@ -89,8 +87,8 @@ Bun.serve({
     if (url.pathname !== "/mcp") {
       return new Response("Not Found", { status: 404 });
     }
-    if (!["POST", "GET", "DELETE"].includes(req.method)) {
-      return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST, GET, DELETE" } });
+    if (req.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
     }
 
     const host = (req.headers.get("host") ?? "").toLowerCase();
@@ -108,7 +106,7 @@ Bun.serve({
       return new Response("Unauthorized", { status: 401, headers: { "www-authenticate": "Bearer" } });
     }
 
-    return (await newTransport()).handleRequest(req);
+    return handler.fetch(req);
   },
 });
 
