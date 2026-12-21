@@ -415,11 +415,11 @@ def installed(name: str) -> str | None:
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".nox"}
 
 
-@functools.lru_cache(maxsize=8)  # once a run: the repository and the app folder do not change
-def env_files(root: Path, most=20_000) -> frozenset[Path]:
-    """Every .env* file under root, by a bounded walk that skips .git, node_modules and virtual
-    environments and follows no link: files that may hold a key, blanked in the jail."""
-    found, todo = set(), [root]
+def env_entries(root: Path, leave=lambda here, names: False, most=20_000) -> list[os.DirEntry]:
+    """Every .env* entry under root that is not a folder, by a bounded walk that skips the folders named in
+    SKIP_DIRS, a Python's site-packages and each folder leave(its path, its names) is true for, and follows no
+    link."""
+    found, todo = [], [root]
     while todo and most > 0:
         most -= 1
         here = todo.pop()
@@ -427,14 +427,43 @@ def env_files(root: Path, most=20_000) -> frozenset[Path]:
             entries = list(os.scandir(here))
         except OSError:
             continue
-        if any(e.name == "pyvenv.cfg" for e in entries):
+        if leave(here, {e.name for e in entries}):
             continue
+        skip = SKIP_DIRS | ({"site-packages"} if here.name == "Lib" or here.name.startswith("python") else set())
         for e in entries:
-            if e.is_dir(follow_symlinks=False) and e.name not in SKIP_DIRS:
-                todo.append(Path(e.path))
-            elif e.name.startswith(".env") and e.is_file(follow_symlinks=False):
-                found.add(Path(e.path).resolve())
-    return frozenset(found)
+            if e.is_dir(follow_symlinks=False):
+                todo += [Path(e.path)] if e.name not in skip else []
+            elif e.name.startswith(".env"):
+                found.append(e)
+    return found
+
+
+@functools.lru_cache(maxsize=8)  # once a run: the repository and the app folder do not change
+def env_files(root: Path) -> frozenset[Path]:
+    """Every plain .env* file under root (env_entries): files that may hold a key, blanked in the jail."""
+    return frozenset(Path(e.path).resolve() for e in env_entries(root) if e.is_file(follow_symlinks=False))
+
+
+def links_below(pr) -> tuple[Path, ...]:
+    """The .env* links anywhere below the repository and the app's folder, found once a run and kept on pr.
+    None is taken from a repository further down, such as a submodule, nor from this run's output folder or an
+    earlier run's work folder, because a pull request's code could have made it. A work folder is known by the
+    three copies repo.start makes in it before any of that code runs."""
+    if getattr(pr, "env_below", None) is not None:
+        return pr.env_below
+    app, top = Path(__file__).resolve().parent, Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
+    out = Path(pr.out).resolve() if getattr(pr, "out", None) else None
+
+    def leave(here, names) -> bool:
+        if here in (out, app, top):
+            return here == out
+        return ".git" in names or here.name == "work" and {"head", "base", "hunter"} <= names
+
+    found = [e for root in (top, app) if root for e in env_entries(root, leave)]
+    kept = tuple(sorted({Path(e.path) for e in found if e.is_symlink()}))
+    with contextlib.suppress(AttributeError):
+        pr.env_below = kept
+    return kept
 
 
 def links_on_the_way(path: Path, most: int = 40) -> list[Path]:
@@ -458,99 +487,116 @@ def links_on_the_way(path: Path, most: int = 40) -> list[Path]:
     return met
 
 
-def committed_link(pr, path: Path) -> bool:
+def committed_link(pr, path: Path, sides=None) -> bool:
     """Whether the pull request brought a link on the way from path to its final file (the file's own or a
-    folder's): the index or head holds that same link, or a submodule entry above it, and neither base's tip
-    nor the merge base has that entry. A link that leads to no file or to one named as a key file does not
-    count, and neither does any case git cannot settle. repo.start stops the run when this holds for a .env link (check_env_links)."""
+    folder's), as brought says. A link that leads to no file or to one named as a key file does not count, and
+    neither does any case git cannot settle. repo.start stops the run when this holds for a .env link
+    (check_env_links)."""
     top = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
     try:
         end = path.resolve().name  # a file named as a key file is blanked wherever the link leads
         if not top or not path.is_file() or end.startswith(".env") or end.endswith(".env"):  # nothing to blank
             return False
-        met = [(link, link.relative_to(top).as_posix()) for link in links_on_the_way(path) if link.is_relative_to(top)]
+        met = [link.relative_to(top) for link in links_on_the_way(path) if link.is_relative_to(top)]
     except (OSError, RuntimeError, ValueError):
         return False  # the way cannot be walked: git cannot say
-    return bool(met) and brought(pr, top, met) is True
+    return bool(met) and brought(met, *(sides() if sides else git_sides(pr))) is True
 
 
-def brought(pr, top: Path, met) -> bool | None:
-    """Whether one of the links met, given as (link, its path in the repository), is one the pull request
-    brought: the index or head holds that same link, or a submodule entry above it, and neither base's tip nor
-    the merge base has that entry. None when the index or head holds such a link and base cannot be read."""
-    from repo import checked_ref, git_env  # noqa: PLC0415 - repo imports this module
+def ask_git(top: Path, *args: str, given: bytes = b"") -> bytes | None:
+    """What git prints in the repository at top, or None when it fails. It fetches no missing object."""
+    from repo import git_env  # noqa: PLC0415 - repo imports this module
 
-    @functools.cache
-    def ask(*args) -> bytes | None:
-        got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), *args],  # noqa: S603, S607 - GIT_SAFETY: --literal-pathspecs
-                             capture_output=True, env=git_env(), check=False)
-        return got.stdout if got.returncode == 0 else None
+    got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), *args], input=given,  # noqa: S603, S607
+                         capture_output=True, env=git_env() | {"GIT_NO_LAZY_FETCH": "1"}, check=False)
+    return got.stdout if got.returncode == 0 else None
 
-    def entry(ref: str | None, rel: str) -> tuple[bytes, bytes | None] | None:
-        """(mode, a link's target or else the object id) of rel at ref, or in the index when ref is None;
-        (b"", None) when there is no such entry, None when git fails."""
-        got = ask("ls-tree", "-z", ref, "--", rel) if ref else ask("ls-files", "-z", "--stage", "--", rel)
-        if got is None:
-            return None
-        for row in got.split(b"\0"):
+
+def git_links(top: Path, commit: str = "") -> dict[bytes, tuple[bytes, bytes]] | None:
+    """{path: (mode, object id)} for every link and submodule in commit, or in the index when commit is empty.
+    None when git fails."""
+    rows = ask_git(top, *(["ls-tree", "-r", "-z", commit] if commit else ["ls-files", "-z", "--stage"]))
+    if rows is None:
+        return None
+    found = {}
+    for row in rows.split(b"\0"):
+        if row.startswith((b"120000 ", b"160000 ")):
             facts, _, name = row.partition(b"\t")
-            if facts and name == os.fsencode(rel):
-                mode, sha = facts.split()[0], facts.split()[2 if ref else 1]
-                return mode, ask("cat-file", "blob", sha.decode()) if mode == b"120000" else sha
-        return b"", None
+            found.setdefault(name, (facts.split()[0], facts.split()[2 if commit else 1]))
+    return found
 
-    def known(ref) -> str | None:
+
+def blobs(top: Path, ids) -> dict[bytes, bytes]:
+    """{id: content} for each of the ids that is a blob on disk."""
+    said, found, at = ask_git(top, "cat-file", "--batch", given=b"".join(i + b"\n" for i in ids)), {}, 0
+    if said is None:  # one object can fail the whole call, so each is asked for alone
+        return {k: v for i in ids for k, v in blobs(top, [i]).items()} if len(ids) > 1 else {}
+    while at < len(said):
+        end = said.index(b"\n", at)
+        facts, at = said[at:end].split(), end + 1
+        if len(facts) == 3:  # id, type and size, then the content; a missing object has none
+            if facts[1] == b"blob":
+                found[facts[0]] = said[at : at + int(facts[2])]
+            at += int(facts[2]) + 1
+    return found
+
+
+commit_links = functools.lru_cache(maxsize=8)(git_links)  # for a full commit id, whose links never change
+
+
+def git_sides(pr) -> tuple[list, list]:
+    """The git_links of the index and head, where the pull request's links are, and those of base's tip and the
+    merge base, where the team's are."""
+    from repo import checked_ref  # noqa: PLC0415 - repo imports this module
+
+    top = Path(pr.repo).resolve()
+
+    def commit(ref) -> str:
         try:
-            return checked_ref(ref or "")
+            return (ask_git(top, "rev-parse", "--verify", "-q", checked_ref(ref or "") + "^{commit}") or b"").decode().strip()
         except ValueError:
-            return None
+            return ""
 
-    head, tip = known(getattr(pr, "head", "")), known(getattr(pr, "base", ""))
-    fork = ask("merge-base", tip, head) if tip and head else None
-    team = [r for r in (tip, fork and fork.decode().strip()) if r and ask("rev-parse", "--verify", "-q", r + "^{commit}")]
-    theirs = [None, head] if head else [None]  # the index and head: where the pull request's links are
-    unsure = False  # the index or head holds a link on the way, and base cannot be read
-    for link, rel in met:
-        spots = {(rel, (b"120000", os.readlink(os.fsencode(link))))}
-        for up in [p.as_posix() for p in list(Path(rel).parents)[:-1]]:  # a submodule's own links are not in this index
-            spots |= {(up, e) for e in (entry(r, up) for r in theirs) if e and e[0] == b"160000"}
-        for spot, e in spots:
-            if e in [entry(r, spot) for r in theirs]:
-                on_base = [entry(r, spot) for r in team]
-                if team and None not in on_base and e not in on_base:
+    head, tip = commit(getattr(pr, "head", "")), commit(getattr(pr, "base", ""))
+    fork = (ask_git(top, "merge-base", tip, head) or b"").decode().strip() if tip and head else ""
+    return ([git_links(top), *(commit_links(top, c) for c in [head] if c)],
+            [commit_links(top, c) for c in dict.fromkeys([tip, fork]) if c])
+
+
+def brought(met, theirs, team) -> bool | None:
+    """Whether the pull request brought one of the links met, given by their paths in the repository: the index
+    or head holds a link at that path, or a submodule above it, and neither base's tip nor the merge base has
+    that entry (theirs and team: git_sides). What the link on disk says does not count: git cuts a link's text
+    at a null byte. None when the index or head holds such an entry and base cannot be read."""
+    unsure = False
+    for path in met:
+        for spot in (path, *list(path.parents)[:-1]):  # a submodule's own links are not in this index
+            name, mode = os.fsencode(spot), b"120000" if spot == path else b"160000"
+            for e in {t[name] for t in theirs if t and name in t}:
+                if e[0] != mode:
+                    continue
+                if team and None not in team and all(t.get(name) != e for t in team):
                     return True
-                unsure |= not team or None in on_base
+                unsure |= not team or None in team
     return None if unsure else False
 
 
 def team_env_places(pr) -> tuple[Path, ...]:
-    """Where the top-level .env links at base's tip and at the merge base lead, as places in the repository's
-    folder on disk, so that a pull request that deletes or respells the team's link still leaves the file
-    there blanked. Worked out once a run and kept on pr."""
+    """Where the .env links at base's tip and at the merge base lead, in any folder, as places in the
+    repository's folder on disk, so that a pull request that deletes or respells the team's link still leaves
+    the file there blanked. Worked out once a run and kept on pr."""
     if getattr(pr, "team_env", None) is not None:
         return pr.team_env
-    top, found = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None, set()
-    if top:
-        from repo import checked_ref, git_env  # noqa: PLC0415 - repo imports this module
-
-        def ask(*args) -> bytes:
-            got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), *args],  # noqa: S603, S607
-                                 capture_output=True, env=git_env(), check=False)
-            return got.stdout if got.returncode == 0 else b""
-
-        def known(ref) -> str:
-            try:
-                return checked_ref(ref or "")
-            except ValueError:
-                return ""
-
-        tip, head = known(getattr(pr, "base", "")), known(getattr(pr, "head", ""))
-        fork = ask("merge-base", tip, head).strip().decode() if tip and head else ""
-        for ref in {r for r in (tip, fork) if r}:
-            for row in ask("ls-tree", "-z", ref).split(b"\0"):
-                facts, _, name = row.partition(b"\t")
-                if facts.startswith(b"120000 ") and name.startswith(b".env"):
-                    found.add(top / os.fsdecode(ask("cat-file", "blob", facts.split()[2].decode())))
+    found, top = set(), Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
+    links = {(name, e) for side in (git_sides(pr)[1] if top else []) for name, (mode, e) in (side or {}).items()
+             if mode == b"120000" and os.path.basename(name).startswith(b".env")}
+    targets = blobs(top, sorted({e for _, e in links})) if links else {}
+    for name, e in links:
+        if target := targets.get(e):
+            folder, to = Path(os.fsdecode(name)).parent, Path(os.fsdecode(target))
+            while folder.name and to.parts[:1] == ("..",):  # the pull request may have deleted the link's folder
+                folder, to = folder.parent, Path(*to.parts[1:])
+            found.add(top / folder / to)
     kept = tuple(sorted(found))
     try:
         pr.team_env = kept
@@ -568,15 +614,16 @@ def env_file(path: Path) -> Path | None:
 
 
 def env_dirs(pr) -> list[Path]:
-    """The folders whose .env entries the jail blanks and check_env_links looks at: the app's folder, the
-    current folder and the repository's, and all their parents."""
+    """The folders whose .env entries are looked at again for each command: the app's folder, the current
+    folder and the repository's, and all their parents."""
     roots = (Path(__file__).resolve().parent, Path.cwd(), *([Path(pr.repo).resolve()] if getattr(pr, "repo", None) else []))
     return sorted({d for r in roots for d in (r, *r.parents)})
 
 
 def env_links(pr) -> list[Path]:
-    """The .env links in env_dirs and the places team_env_places gives."""
-    return [*(k for d in env_dirs(pr) for k in d.glob(".env*") if k.is_symlink()), *team_env_places(pr)]
+    """The .env links in env_dirs, those links_below gives and the places team_env_places gives."""
+    now = (k for d in env_dirs(pr) for k in d.glob(".env*") if k.is_symlink())
+    return list(dict.fromkeys([*now, *links_below(pr), *team_env_places(pr)]))
 
 
 def in_out(pr, path: Path) -> bool:
@@ -585,17 +632,17 @@ def in_out(pr, path: Path) -> bool:
     return bool(out) and path.is_relative_to(Path(out).resolve())
 
 
-def followed_again(pr, place: Path) -> bool:
+def followed_again(pr, place: Path, sides=None) -> bool:
     """Whether the jail may follow the .env link at place again for each command, as before the run started:
     nothing on its way is in the output folder, and every link on its way in the repository that the index or
     head holds, base holds the same (the user's own links or the team's). The pull request cannot steer those.
     What git says is kept on pr for the place and the links on its way in the repository with their targets,
-    so that git runs again only when one of those changes."""
+    so that git runs again only when one of those changes. sides: git_sides, asked once for many places."""
     top = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
     try:
         met, final = links_on_the_way(place), place.resolve()
-        inside = [(link, link.relative_to(top).as_posix()) for link in met if top and link.is_relative_to(top)]
-        key = (place, tuple((rel, os.readlink(link)) for link, rel in inside))
+        inside = [link.relative_to(top) for link in met if top and link.is_relative_to(top)]
+        key = (place, tuple((rel, os.readlink(top / rel)) for rel in inside))
     except (OSError, RuntimeError, ValueError):  # a loop, a null byte: the way cannot be walked
         return False
     if any(in_out(pr, p) for p in (*met, final)):
@@ -608,7 +655,7 @@ def followed_again(pr, place: Path) -> bool:
         with contextlib.suppress(AttributeError):
             pr.env_verdicts = verdicts
     if key not in verdicts:
-        verdicts[key] = brought(pr, top, inside) is False
+        verdicts[key] = brought(inside, *(sides() if sides else git_sides(pr))) is False
     return verdicts[key]
 
 
@@ -620,10 +667,10 @@ def env_split(pr) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     cannot be made to lead to a shell later. Nothing in the output folder is pinned."""
     if getattr(pr, "env_pinned", None) is not None:
         return pr.env_pinned, getattr(pr, "env_followed", None) or ()
-    followed, kept, first = [], set(), {}
+    followed, kept, first, sides = [], set(), {}, functools.cache(lambda: git_sides(pr))
     for p in env_links(pr):
         first[p] = env_file(p)
-        if followed_again(pr, p):
+        if followed_again(pr, p, sides):
             followed.append(p)
         elif (f := first[p]) and not in_out(pr, f):
             kept.add(f)
@@ -642,9 +689,9 @@ def env_keys(pr) -> set[Path]:
     or became a link is left out, so the jail still starts)."""
     pinned, followed = env_split(pr)
     first = getattr(pr, "env_first", None) or {}
-    now, held = set(), set(pinned)
+    now, held, sides = set(), set(pinned), functools.cache(lambda: git_sides(pr))
     for p in dict.fromkeys([*followed, *env_links(pr)]):
-        if followed_again(pr, p):
+        if followed_again(pr, p, sides):
             if (f := env_file(p)) and not in_out(pr, f):
                 now.add(f)
         elif (f := first.get(p)) and not in_out(pr, f):
@@ -656,11 +703,11 @@ def env_keys(pr) -> set[Path]:
     return now
 
 
-def harmless_in_checkout(pr, top: Path, place: Path) -> bool:
-    """Whether place leads to a file in the repository's own checkout that git tracks at head as a regular
-    file, and that neither the app's folder nor the running Python holds from inside that checkout. The jail's
-    commands run on copies elsewhere, so blanking that file breaks none of them. An untracked file, such as one
-    in a virtual environment or node_modules, is not harmless: the jail's tests may load it."""
+def harmless_in_checkout(top: Path, place: Path, paths) -> bool:
+    """Whether place leads to a file in the repository's own checkout that git tracks as a regular file (paths:
+    git_paths), and that neither the app's folder nor the running Python holds from inside that checkout. The
+    jail's commands run on copies elsewhere, so blanking that file breaks none of them. An untracked file, such
+    as one in a virtual environment or node_modules, is not harmless: the jail's tests may load it."""
     final = env_file(place)
     if not final or not final.is_relative_to(top):
         return False
@@ -668,33 +715,33 @@ def harmless_in_checkout(pr, top: Path, place: Path) -> bool:
              Path(sys.executable).resolve().parent}
     if any(u.is_relative_to(top) and final.is_relative_to(u) for u in users):
         return False
-    from repo import checked_ref, git_env  # noqa: PLC0415 - repo imports this module
+    return os.fsencode(final.relative_to(top)) in paths()
 
-    try:
-        head = checked_ref(getattr(pr, "head", "") or "")
-    except ValueError:
-        return False
-    rel = final.relative_to(top).as_posix()
-    got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), "ls-tree", "-z", head, "--", rel],  # noqa: S603, S607
-                         capture_output=True, env=git_env(), check=False)
-    rows = [row.partition(b"\t") for row in got.stdout.split(b"\0")] if got.returncode == 0 else []
-    return any(name == os.fsencode(rel) and facts.split()[:2] in ([b"100644", b"blob"], [b"100755", b"blob"])
-               for facts, _, name in rows)
+
+def git_paths(pr, top: Path) -> set[bytes]:
+    """The regular files git tracks at head or in the index."""
+    from repo import checked_ref  # noqa: PLC0415 - repo imports this module
+
+    rows = ask_git(top, "ls-files", "-z", "--stage") or b""
+    with contextlib.suppress(ValueError):
+        rows += ask_git(top, "ls-tree", "-r", "-z", checked_ref(getattr(pr, "head", "") or "")) or b""
+    return {row.partition(b"\t")[2] for row in rows.split(b"\0") if row.startswith((b"100644 ", b"100755 "))}
 
 
 def check_env_links(pr) -> None:
-    """Stop before any model call when a .env link in env_dirs, or a place the team's .env links lead to, goes
-    through a link the pull request brought to a file not named as a key file, unless harmless_in_checkout.
-    The jail blanks that file, and if it is a shell or a test's module, every command fails and the run could
-    read as clean. Splits the links first (env_split). With the sandbox off it does nothing."""
+    """Stop before any model call when one of the env_links goes through a link the pull request brought to a
+    file not named as a key file, unless harmless_in_checkout. The jail blanks that file, and if it is a shell
+    or a test's module, every command fails and the run could read as clean. Splits the links first (env_split).
+    With the sandbox off it does nothing."""
     if not pr.sandbox:  # no jail, so nothing is blanked
         return
     top = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
     env_split(pr)
     if not top:
         return
+    sides, paths = functools.cache(lambda: git_sides(pr)), functools.cache(lambda: git_paths(pr, top))
     for place in env_links(pr):
-        if committed_link(pr, place) and not harmless_in_checkout(pr, top, place):
+        if committed_link(pr, place, sides) and not harmless_in_checkout(top, place, paths):
             name = os.fsdecode(place.relative_to(top)) if place.is_relative_to(top) else place.name
             raise RuntimeError(f"This pull request brings a link that makes {shown(name, 80)} lead to a file not named as a key"
                                " file. The review stops before any model call, so that a person can look at that link first.")

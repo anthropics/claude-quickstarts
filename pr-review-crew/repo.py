@@ -300,6 +300,7 @@ class PR:
     spent: float = 0.0
     steps: dict = field(default_factory=dict)  # step -> dollars
     team_env: tuple = None  # where base's .env links lead (sandbox.team_env_places), once a run
+    env_below: tuple = None  # the .env links in any folder (sandbox.links_below), once a run
     env_pinned: tuple = None  # what the .env links lead to, resolved before the pull request's code runs (sandbox.env_split)
     env_followed: tuple = None  # the .env links followed again for each command (sandbox.env_split)
     incomplete: list = field(default_factory=list)
