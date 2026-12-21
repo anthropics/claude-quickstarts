@@ -8,6 +8,7 @@ import asyncio
 import atexit
 import contextlib
 import contextvars
+import errno
 import functools
 import json
 import os
@@ -436,21 +437,267 @@ def env_files(root: Path, most=20_000) -> frozenset[Path]:
     return frozenset(found)
 
 
-def committed_link(pr, path: Path) -> bool:
-    """path is a link that git tracks in the repository under review: the pull request's own, which
-    could lead to any file (a shell, a test's module), so it is never followed to blank that file."""
-    top = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
-    end = path.resolve().name  # a file named as a key file stays blanked wherever the link leads
-    if end.startswith(".env") or end.endswith(".env"):
-        return False
-    if not (top and path.is_symlink() and path.parent.resolve().is_relative_to(top)):
-        return False
-    rel = (path.parent.resolve() / path.name).relative_to(top).as_posix()
-    from repo import git_env  # noqa: PLC0415 - repo imports this module
+def links_on_the_way(path: Path, most: int = 40) -> list[Path]:
+    """Every link met on the way from path to its final file, the file's own and any folder's, in the
+    order they are met, each at its place on disk (its folder resolved). OSError on a loop."""
+    todo, here, met = list(Path(os.path.abspath(path)).parts[1:]), Path("/"), []
+    while todo:
+        part = todo.pop(0)
+        if part == "..":
+            here = here.parent
+            continue
+        step = here / part
+        if not step.is_symlink():
+            here = step
+            continue
+        if len(met) >= most:
+            raise OSError(40, "too many links", str(path))
+        met.append(step)
+        target = Path(os.readlink(step))
+        here, todo = (Path("/"), [*target.parts[1:], *todo]) if target.is_absolute() else (here, [*target.parts, *todo])
+    return met
 
-    got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), "ls-files", "-z", "--", rel],  # noqa: S603, S607 - GIT_SAFETY: --literal-pathspecs
+
+def committed_link(pr, path: Path) -> bool:
+    """Whether the pull request brought a link on the way from path to its final file (the file's own or a
+    folder's): the index or head holds that same link, or a submodule entry above it, and neither base's tip
+    nor the merge base has that entry. A link that leads to no file or to one named as a key file does not
+    count, and neither does any case git cannot settle. repo.start stops the run when this holds for a .env link (check_env_links)."""
+    top = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
+    try:
+        end = path.resolve().name  # a file named as a key file is blanked wherever the link leads
+        if not top or not path.is_file() or end.startswith(".env") or end.endswith(".env"):  # nothing to blank
+            return False
+        met = [(link, link.relative_to(top).as_posix()) for link in links_on_the_way(path) if link.is_relative_to(top)]
+    except (OSError, RuntimeError, ValueError):
+        return False  # the way cannot be walked: git cannot say
+    return bool(met) and brought(pr, top, met) is True
+
+
+def brought(pr, top: Path, met) -> bool | None:
+    """Whether one of the links met, given as (link, its path in the repository), is one the pull request
+    brought: the index or head holds that same link, or a submodule entry above it, and neither base's tip nor
+    the merge base has that entry. None when the index or head holds such a link and base cannot be read."""
+    from repo import checked_ref, git_env  # noqa: PLC0415 - repo imports this module
+
+    @functools.cache
+    def ask(*args) -> bytes | None:
+        got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), *args],  # noqa: S603, S607 - GIT_SAFETY: --literal-pathspecs
+                             capture_output=True, env=git_env(), check=False)
+        return got.stdout if got.returncode == 0 else None
+
+    def entry(ref: str | None, rel: str) -> tuple[bytes, bytes | None] | None:
+        """(mode, a link's target or else the object id) of rel at ref, or in the index when ref is None;
+        (b"", None) when there is no such entry, None when git fails."""
+        got = ask("ls-tree", "-z", ref, "--", rel) if ref else ask("ls-files", "-z", "--stage", "--", rel)
+        if got is None:
+            return None
+        for row in got.split(b"\0"):
+            facts, _, name = row.partition(b"\t")
+            if facts and name == os.fsencode(rel):
+                mode, sha = facts.split()[0], facts.split()[2 if ref else 1]
+                return mode, ask("cat-file", "blob", sha.decode()) if mode == b"120000" else sha
+        return b"", None
+
+    def known(ref) -> str | None:
+        try:
+            return checked_ref(ref or "")
+        except ValueError:
+            return None
+
+    head, tip = known(getattr(pr, "head", "")), known(getattr(pr, "base", ""))
+    fork = ask("merge-base", tip, head) if tip and head else None
+    team = [r for r in (tip, fork and fork.decode().strip()) if r and ask("rev-parse", "--verify", "-q", r + "^{commit}")]
+    theirs = [None, head] if head else [None]  # the index and head: where the pull request's links are
+    unsure = False  # the index or head holds a link on the way, and base cannot be read
+    for link, rel in met:
+        spots = {(rel, (b"120000", os.readlink(os.fsencode(link))))}
+        for up in [p.as_posix() for p in list(Path(rel).parents)[:-1]]:  # a submodule's own links are not in this index
+            spots |= {(up, e) for e in (entry(r, up) for r in theirs) if e and e[0] == b"160000"}
+        for spot, e in spots:
+            if e in [entry(r, spot) for r in theirs]:
+                on_base = [entry(r, spot) for r in team]
+                if team and None not in on_base and e not in on_base:
+                    return True
+                unsure |= not team or None in on_base
+    return None if unsure else False
+
+
+def team_env_places(pr) -> tuple[Path, ...]:
+    """Where the top-level .env links at base's tip and at the merge base lead, as places in the repository's
+    folder on disk, so that a pull request that deletes or respells the team's link still leaves the file
+    there blanked. Worked out once a run and kept on pr."""
+    if getattr(pr, "team_env", None) is not None:
+        return pr.team_env
+    top, found = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None, set()
+    if top:
+        from repo import checked_ref, git_env  # noqa: PLC0415 - repo imports this module
+
+        def ask(*args) -> bytes:
+            got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), *args],  # noqa: S603, S607
+                                 capture_output=True, env=git_env(), check=False)
+            return got.stdout if got.returncode == 0 else b""
+
+        def known(ref) -> str:
+            try:
+                return checked_ref(ref or "")
+            except ValueError:
+                return ""
+
+        tip, head = known(getattr(pr, "base", "")), known(getattr(pr, "head", ""))
+        fork = ask("merge-base", tip, head).strip().decode() if tip and head else ""
+        for ref in {r for r in (tip, fork) if r}:
+            for row in ask("ls-tree", "-z", ref).split(b"\0"):
+                facts, _, name = row.partition(b"\t")
+                if facts.startswith(b"120000 ") and name.startswith(b".env"):
+                    found.add(top / os.fsdecode(ask("cat-file", "blob", facts.split()[2].decode())))
+    kept = tuple(sorted(found))
+    try:
+        pr.team_env = kept
+    except AttributeError:
+        pass
+    return kept
+
+
+def env_file(path: Path) -> Path | None:
+    """The file a .env entry is or leads to, or None when it leads to no file or cannot be looked at."""
+    try:
+        return path.resolve() if path.is_file() else None
+    except (OSError, RuntimeError, ValueError):  # a name too long, no permission, a loop, a null byte
+        return None
+
+
+def env_dirs(pr) -> list[Path]:
+    """The folders whose .env entries the jail blanks and check_env_links looks at: the app's folder, the
+    current folder and the repository's, and all their parents."""
+    roots = (Path(__file__).resolve().parent, Path.cwd(), *([Path(pr.repo).resolve()] if getattr(pr, "repo", None) else []))
+    return sorted({d for r in roots for d in (r, *r.parents)})
+
+
+def env_links(pr) -> list[Path]:
+    """The .env links in env_dirs and the places team_env_places gives."""
+    return [*(k for d in env_dirs(pr) for k in d.glob(".env*") if k.is_symlink()), *team_env_places(pr)]
+
+
+def in_out(pr, path: Path) -> bool:
+    """Whether path is in the run's output folder, whose files are the crew's copies of the pull request."""
+    out = getattr(pr, "out", None)
+    return bool(out) and path.is_relative_to(Path(out).resolve())
+
+
+def followed_again(pr, place: Path) -> bool:
+    """Whether the jail may follow the .env link at place again for each command, as before the run started:
+    nothing on its way is in the output folder, and every link on its way in the repository that the index or
+    head holds, base holds the same (the user's own links or the team's). The pull request cannot steer those.
+    What git says is kept on pr for the place and the links on its way in the repository with their targets,
+    so that git runs again only when one of those changes."""
+    top = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
+    try:
+        met, final = links_on_the_way(place), place.resolve()
+        inside = [(link, link.relative_to(top).as_posix()) for link in met if top and link.is_relative_to(top)]
+        key = (place, tuple((rel, os.readlink(link)) for link, rel in inside))
+    except (OSError, RuntimeError, ValueError):  # a loop, a null byte: the way cannot be walked
+        return False
+    if any(in_out(pr, p) for p in (*met, final)):
+        return False
+    if not inside:
+        return True
+    verdicts = getattr(pr, "env_verdicts", None)
+    if verdicts is None:
+        verdicts = {}
+        with contextlib.suppress(AttributeError):
+            pr.env_verdicts = verdicts
+    if key not in verdicts:
+        verdicts[key] = brought(pr, top, inside) is False
+    return verdicts[key]
+
+
+def env_split(pr) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """(pinned, followed): the env_links split once, before any of the pull request's code runs (repo.start;
+    another caller at its first isolated call), and kept on pr, so that later calls run no git. The links
+    followed_again gives are followed again for each command. For the rest, the files they lead to are pinned,
+    and the jail blanks those without following a link again, so that a link that leads to no file at the start
+    cannot be made to lead to a shell later. Nothing in the output folder is pinned."""
+    if getattr(pr, "env_pinned", None) is not None:
+        return pr.env_pinned, getattr(pr, "env_followed", None) or ()
+    followed, kept, first = [], set(), {}
+    for p in env_links(pr):
+        first[p] = env_file(p)
+        if followed_again(pr, p):
+            followed.append(p)
+        elif (f := first[p]) and not in_out(pr, f):
+            kept.add(f)
+    split = tuple(sorted(kept)), tuple(followed)
+    try:
+        pr.env_pinned, pr.env_followed, pr.env_first = *split, first
+    except AttributeError:
+        pass
+    return split
+
+
+def env_keys(pr) -> set[Path]:
+    """The files the .env links lead to now, for one jail. The links are looked at again: where followed_again
+    says yes, the file the link leads to now, outside the output folder; where it says no, the file it led to at
+    the start, pinned. A pinned file is blanked only while it is still a plain file at its place (one that went
+    or became a link is left out, so the jail still starts)."""
+    pinned, followed = env_split(pr)
+    first = getattr(pr, "env_first", None) or {}
+    now, held = set(), set(pinned)
+    for p in dict.fromkeys([*followed, *env_links(pr)]):
+        if followed_again(pr, p):
+            if (f := env_file(p)) and not in_out(pr, f):
+                now.add(f)
+        elif (f := first.get(p)) and not in_out(pr, f):
+            held.add(f)
+    for f in held:
+        with contextlib.suppress(OSError, ValueError):
+            if os.path.realpath(f) == str(f) and f.is_file():
+                now.add(f)
+    return now
+
+
+def harmless_in_checkout(pr, top: Path, place: Path) -> bool:
+    """Whether place leads to a file in the repository's own checkout that git tracks at head as a regular
+    file, and that neither the app's folder nor the running Python holds from inside that checkout. The jail's
+    commands run on copies elsewhere, so blanking that file breaks none of them. An untracked file, such as one
+    in a virtual environment or node_modules, is not harmless: the jail's tests may load it."""
+    final = env_file(place)
+    if not final or not final.is_relative_to(top):
+        return False
+    users = {Path(__file__).resolve().parent, Path(sys.prefix).resolve(), Path(sys.executable).absolute().parent,
+             Path(sys.executable).resolve().parent}
+    if any(u.is_relative_to(top) and final.is_relative_to(u) for u in users):
+        return False
+    from repo import checked_ref, git_env  # noqa: PLC0415 - repo imports this module
+
+    try:
+        head = checked_ref(getattr(pr, "head", "") or "")
+    except ValueError:
+        return False
+    rel = final.relative_to(top).as_posix()
+    got = subprocess.run(["git", *GIT_SAFETY, "-C", str(top), "ls-tree", "-z", head, "--", rel],  # noqa: S603, S607
                          capture_output=True, env=git_env(), check=False)
-    return got.returncode == 0 and bool(got.stdout)  # when git cannot say, the file stays blanked
+    rows = [row.partition(b"\t") for row in got.stdout.split(b"\0")] if got.returncode == 0 else []
+    return any(name == os.fsencode(rel) and facts.split()[:2] in ([b"100644", b"blob"], [b"100755", b"blob"])
+               for facts, _, name in rows)
+
+
+def check_env_links(pr) -> None:
+    """Stop before any model call when a .env link in env_dirs, or a place the team's .env links lead to, goes
+    through a link the pull request brought to a file not named as a key file, unless harmless_in_checkout.
+    The jail blanks that file, and if it is a shell or a test's module, every command fails and the run could
+    read as clean. Splits the links first (env_split). With the sandbox off it does nothing."""
+    if not pr.sandbox:  # no jail, so nothing is blanked
+        return
+    top = Path(pr.repo).resolve() if getattr(pr, "repo", None) else None
+    env_split(pr)
+    if not top:
+        return
+    for place in env_links(pr):
+        if committed_link(pr, place) and not harmless_in_checkout(pr, top, place):
+            name = os.fsdecode(place.relative_to(top)) if place.is_relative_to(top) else place.name
+            raise RuntimeError(f"This pull request brings a link that makes {shown(name, 80)} lead to a file not named as a key"
+                               " file. The review stops before any model call, so that a person can look at that link first.")
 
 
 def isolated(pr, argv, workdir: Path, writable=(), readable=(), own=None, tmp=None, home=None, info_fd=None) -> list[str]:
@@ -464,10 +711,10 @@ def isolated(pr, argv, workdir: Path, writable=(), readable=(), own=None, tmp=No
         raise RuntimeError("bubblewrap is not installed: apt-get install bubblewrap")
     empty = private() / "empty"
     empty.touch()
-    roots = (Path(__file__).resolve().parent, Path.cwd(), *([Path(pr.repo).resolve()] if getattr(pr, "repo", None) else []))
-    dirs = {d for r in roots for d in (r, *r.parents)}
-    keys = {k.resolve() for d in dirs for k in d.glob(".env*") if k.is_file() and not committed_link(pr, k)}  # may hold the key
-    keys |= {k for r in roots[:1] + roots[2:] for k in env_files(r)}  # and any further down
+    roots = (Path(__file__).resolve().parent, *([Path(pr.repo).resolve()] if getattr(pr, "repo", None) else []))
+    keys = {f for d in env_dirs(pr) for k in d.glob(".env*") if not k.is_symlink() and (f := env_file(k))}  # may hold the key
+    keys |= env_keys(pr)  # where the .env links and the team's lead (env_split)
+    keys |= {k for r in roots for k in env_files(r)}  # and any further down
     git = Path(getattr(pr, "repo", None) or "/nonexistent") / ".git"  # a CI token can sit in its config
     keys |= {git.resolve()} if git.is_file() else set()
     hide = [a for k in sorted(keys) for a in ("--ro-bind", str(empty), str(k))]
@@ -518,7 +765,10 @@ def isolated(pr, argv, workdir: Path, writable=(), readable=(), own=None, tmp=No
         clear_mount_points(Path(tmp), [home, *binds])
         jail[-2:] = ["--bind", str(tmp), "/tmp"]  # noqa: S108
     info = ["--info-fd", str(info_fd)] if info_fd is not None else []  # where bubblewrap names the jail's first process
-    group = ["--ro-bind", "/proc/self/autogroup", "/proc/1/autogroup"] if os.path.exists("/proc/self/autogroup") else []
+    # a caller that is not root needs no cover: process 1 is not dumpable, so its jail cannot write that
+    # file, and a file mounted over in /proc keeps a test in the jail from mounting a /proc of its own
+    root = os.geteuid() == 0
+    group = ["--ro-bind", "/proc/self/autogroup", "/proc/1/autogroup"] if root and os.path.exists("/proc/self/autogroup") else []
     jail = [bwrap, *info, *jail, "--as-pid-1", "--unshare-net", *runs, *first, *binds, *last, *group]
     writes = {Path(workdir): own / "tree" if own else Path(workdir), Path(home): Path(home)}
     writes |= {Path("/tmp"): Path(tmp)} if tmp else {}  # noqa: S108
@@ -533,9 +783,9 @@ def isolated(pr, argv, workdir: Path, writable=(), readable=(), own=None, tmp=No
 # the signals Python ignores, so a closed pipe still ends it. The command runs in a session of its own, and
 # on x86_64 and aarch64 a call filter refuses any call that would change process 1's scheduling, CPUs or
 # limits, any priority call on a group or a user (renice -g), and the keyring's calls, so that nothing in
-# the jail can keep process 1 from ending when it is killed (isolated also makes its /proc/1/autogroup
-# read-only). It refuses every call of another ABI too, so 32-bit programs do not run in the jail on
-# x86_64. Elsewhere JAIL_BOUND still holds.
+# the jail can keep process 1 from ending when it is killed (for a root caller isolated also makes its
+# /proc/1/autogroup read-only). It refuses every call of another ABI too, so 32-bit programs do not
+# run in the jail on x86_64. Elsewhere JAIL_BOUND still holds.
 FIRST_PROCESS = """import ctypes, os, signal, struct, sys
 if ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:
     sys.exit("the jail's first process could not make itself not dumpable")
@@ -581,28 +831,43 @@ JAIL_BOUND = 10.0  # seconds a jail may take to end once its command's shell is 
 JAIL_START = 5.0  # seconds from the making of a jail's file within which bubblewrap may still name the jail
 
 
+ENDED: set[tuple] = set()  # the jail files, as read, whose jail this process has seen ended
+
+
+def ended(seen: tuple) -> None:
+    """None, once seen is remembered in ENDED."""
+    ENDED.add(seen)
+
+
 def jail_alive(info: Path) -> tuple[int, bool] | None:
     """(process id, sure it is that process) of a jail's first process while it has not ended, from
     the file bubblewrap's --info-fd wrote; None once it has surely ended, or when bubblewrap named none
     (no jail ran, and the command's shell still counts). The jail ends with that process and only then.
-    What cannot be checked counts as running."""
+    What cannot be checked counts as running. A jail once seen ended stays ended (ENDED), so that its
+    process id and namespace number, given out again later, are never taken for it."""
     try:
-        facts = json.loads(info.read_text())
+        text, got = info.read_text(), info.stat()
+        facts = json.loads(text)
         pid = int(facts["child-pid"])
     except (OSError, ValueError, KeyError, TypeError):
+        return None  # not written whole yet, or not readable: never remembered
+    seen = (str(info), got.st_dev, got.st_ino, got.st_mtime_ns, text)
+    if seen in ENDED:
         return None
     try:
         after = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()  # bytes: any name
     except FileNotFoundError:
-        return None
+        return ended(seen)
     except OSError:
         return pid, False
     if after[0] in (b"Z", b"X"):
-        return None
+        return ended(seen)
     try:  # the same process id in another namespace is another process
-        return (pid, True) if os.readlink(f"/proc/{pid}/ns/pid") == f"pid:[{int(facts['pid-namespace'])}]" else None
+        if os.readlink(f"/proc/{pid}/ns/pid") == f"pid:[{int(facts['pid-namespace'])}]":
+            return pid, True
+        return ended(seen)
     except FileNotFoundError:
-        return None
+        return ended(seen)
     except (OSError, ValueError, KeyError, TypeError):  # not ours to read (it is not dumpable), or no namespace
         try:  # named: its start time, against when bubblewrap named it
             boot = next(int(x.split()[1]) for x in Path("/proc/stat").read_text().splitlines() if x.startswith("btime"))
@@ -1018,6 +1283,37 @@ def run(pr, argv, workdir: Path, env: dict, seconds: int) -> tuple[int, str, boo
         return code, out.read(200_000).decode(errors="replace"), timed_out
 
 
+def scripts_cannot_run() -> str:
+    """Why this machine cannot run the crew's own small scripts from private(), or "". On the Agent SDK
+    the CLI runs two of them: the shell prefix in auto mode, and the git that only fails (no_git). Where
+    /tmp is mounted noexec the prefix fails every command, and the CLI passes over that git to the real
+    one. Managed Agents runs each command as bash reading a script, which noexec does not stop."""
+    if os.environ.get("CREW_RUNTIME", "sdk") == "managed":
+        return ""
+    script = private() / f"can-run-{os.urandom(8).hex()}.sh"
+    script.write_text("#!/bin/sh\nexit 0\n")
+    script.chmod(0o700)
+    try:
+        for tries_left in (1, 0):  # one more try when another thread's new program still held the file open
+            try:
+                why = f"exit code {subprocess.run([str(script)], capture_output=True, timeout=60).returncode}"  # noqa: S603
+                why = "" if why == "exit code 0" else why
+            except (OSError, subprocess.TimeoutExpired) as error:
+                if tries_left and getattr(error, "errno", None) == errno.ETXTBSY:
+                    time.sleep(0.2)  # until that program has started and let go of the file
+                    continue
+                why = str(error)[:200]
+            break
+    finally:
+        script.unlink(missing_ok=True)
+    if not why:
+        return ""
+    noexec = os.statvfs(private()).f_flag & getattr(os, "ST_NOEXEC", 0)  # Linux only
+    what = "it is mounted noexec" if noexec else why
+    return (f"/tmp does not allow running programs here ({what}), and the crew runs small scripts"  # noqa: S108
+            " of its own from there. Remount /tmp without noexec, or use another machine.")
+
+
 @functools.cache
 def no_git() -> Path:
     """A folder outside every jail whose one program, git, only fails. It comes first on the CLI's
@@ -1034,17 +1330,20 @@ def no_git() -> Path:
 # Variables that tell a program where to load code or a start-up file from. The CLI runs in the pull
 # request's copy, so an empty or relative entry would load a file of the pull request's on this machine.
 LOAD_PATHS = ("LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT", "BUN_INSPECT_PRELOAD", "NODE_PATH", "PYTHONPATH")
-# Flags such as --preload can name a file too, and a start-up file can set a relative PATH: these go.
+# Flags such as --preload can name a file too, and a start-up file can set a relative PATH: these go,
+# but for the few flags of NODE_OPTIONS and BUN_OPTIONS in KEPT_FLAGS, which load nothing.
 LOAD_FLAGS = ("NODE_OPTIONS", "BUN_OPTIONS", "BASH_ENV", "ENV")
+KEPT_FLAGS = re.compile(r"--use-system-ca|--use-openssl-ca|--use-bundled-ca|--max-old-space-size=\d+")
 
 
 def load_paths() -> dict:
     """The variables of LOAD_PATHS that are set, with only their absolute entries, and those of LOAD_FLAGS
-    emptied. The Agent SDK hands our whole environment to the CLI, so a variable can only be given a new
-    value. An empty one names no file; with an empty BUN_INSPECT_PRELOAD the CLI does not start."""
+    emptied but for the flags in KEPT_FLAGS. The Agent SDK hands our whole environment to the CLI, so a
+    variable can only be given a new value. An empty one names no file; with an empty BUN_INSPECT_PRELOAD the CLI does not start."""
     split = {"LD_LIBRARY_PATH": "[:;]", "LD_PRELOAD": r"[:\s]"}  # where the loader also splits them
     env = {k: ":".join(p for p in re.split(split.get(k, ":"), os.environ[k]) if os.path.isabs(p)) for k in LOAD_PATHS if k in os.environ}
-    return env | {k: "" for k in LOAD_FLAGS if k in os.environ}
+    kept = {k: " ".join(f for f in os.environ[k].split() if KEPT_FLAGS.fullmatch(f)) for k in ("NODE_OPTIONS", "BUN_OPTIONS") if k in os.environ}
+    return env | {k: kept.get(k, "") for k in LOAD_FLAGS if k in os.environ}
 
 
 @functools.cache
@@ -1232,13 +1531,32 @@ def only_file(r: TestRun, path: str) -> TestRun:
     return out
 
 
+def tested_copy(pr, tree: Path, dest: Path) -> Path:
+    """A copy of tree for our code's tests, with head's own .claude link or scheduled-task files back
+    in it: clear_for_cli takes them out of the folders where a CLI runs, and the pull request's tests
+    may read them."""
+    fresh_copy(tree, dest)
+    link = pr.head_dir / ".claude"
+    if link.is_symlink() and not os.path.lexists(dest / ".claude"):
+        (dest / ".claude").symlink_to(os.readlink(link))  # export kept it: it leads inside the copy
+    for rel in CLI_RUNS:
+        if is_plain_file(pr.head_dir, rel) and not os.path.lexists(dest / rel):
+            try:
+                inside(dest, rel).parent.mkdir(parents=True, exist_ok=True)
+                inside(dest, rel).write_bytes(inside(pr.head_dir, rel).read_bytes())
+            except ValueError:  # a path that leads outside the copy: that file stays out
+                continue
+    return dest
+
+
 def run_test_file(
     pr, tree: Path, path: str, source: str, seconds: int = PROOF_SECONDS, name: str = ""
 ) -> TestRun:
-    """source written at path (never through a link) in a fresh copy of tree, and only that file run."""
-    copy = fresh_copy(
-        tree, pr.out / "work" / "runs" / (name or f"{abs(hash((str(tree), path, source)))}")
-    )
+    """source written at path (never through a link) in a fresh copy of tree, with head's CLI files
+    back in it when tree was made from head (not on base), and only that file run."""
+    on_base = getattr(pr, "base_dir", None) is not None and Path(tree).resolve() == Path(pr.base_dir).resolve()
+    dest = pr.out / "work" / "runs" / (name or f"{abs(hash((str(tree), path, source)))}")
+    copy = fresh_copy(tree, dest) if on_base else tested_copy(pr, tree, dest)
     if any(p.is_symlink() for p in [copy / path, *(copy / path).parents] if p.is_relative_to(copy) and p != copy):
         return TestRun(2, errors=1, tail="not run: its path in the copy passes through a link the pull request made")
     inside(copy, path).parent.mkdir(parents=True, exist_ok=True)
@@ -1855,7 +2173,10 @@ def commands_ended(pr, s) -> bool:
     folder = marks_of(pr, s.get("own"), s["tmp"]) if "tmp" in s else None  # tmp: a command ran
     deadline = time.monotonic() + JAIL_BOUND
     while True:  # a shell that has not yet opened its jail's file is waited for
-        running = [k for k in list(calls) if may_run(calls, k)] + live_shells(folder) if getattr(pr, "sandbox", True) else []
+        if not getattr(pr, "sandbox", True):  # no jail to end: a claimed command is the CLI's own
+            for k in [k for k, c in calls.items() if c.get("ticket") is not None and c["ticket"].is_dir()]:
+                calls.pop(k)
+        running = [k for k in list(calls) if may_run(calls, k)] + (live_shells(folder) if getattr(pr, "sandbox", True) else [])
         ended = end_jails(jail_files(folder), bound=max(0.0, deadline - time.monotonic()))
         stuck = any(c.get("stuck") for c in calls.values())
         if ended and not running and not stuck:

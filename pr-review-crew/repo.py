@@ -37,6 +37,7 @@ from sandbox import (
     SKIP,
     TEST_MODULE,
     as_data,
+    check_env_links,
     clear_crew_folder,
     clear_for_cli,
     fresh_copy,
@@ -51,6 +52,7 @@ from sandbox import (
     one_line,
     private,
     run_tests,
+    scripts_cannot_run,
     scrubbed_env,
     shown,
     src_path,
@@ -189,7 +191,7 @@ def export(repo: Path, ref: str, dest: Path) -> Path:
         try:
             target.symlink_to(to)
             made.append(target)
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a target with a NUL byte in it
             continue
     root = dest.resolve()
     while bad := [p for p in made if not leads_inside(p, root)]:  # one link can lead through another
@@ -297,6 +299,9 @@ class PR:
     started: float = field(default_factory=time.monotonic)
     spent: float = 0.0
     steps: dict = field(default_factory=dict)  # step -> dollars
+    team_env: tuple = None  # where base's .env links lead (sandbox.team_env_places), once a run
+    env_pinned: tuple = None  # what the .env links lead to, resolved before the pull request's code runs (sandbox.env_split)
+    env_followed: tuple = None  # the .env links followed again for each command (sandbox.env_split)
     incomplete: list = field(default_factory=list)
     rows: list = field(default_factory=list)  # report.json's steps, one row a call
     together: dict | None = None  # the last combined copy's facts, once fixes went together
@@ -422,7 +427,10 @@ def start(repo, base, head, out=None, test="", cap=8.0, minutes=25, sandbox=True
     kept = {e.partition("\t")[2] for e in git_names(repo, "ls-tree", "-r", "-z", "--full-tree", checked_ref(head)) if " blob " in e}
     pr.unseen = [p for p in pr.files if p in kept and p not in CLI_RUNS and not is_plain_file(pr.work_dir, p)]  # what head has
     pr.unseen += sorted(p for p in pr.pr_all if matches(p, skip) and not matches(p, LOGS)) + [".crew"] * taken
+    check_env_links(pr)  # before any model call, as check_jail
     check_jail(pr)
+    if why := scripts_cannot_run():  # before any model call: every command would fail, and the run read as clean
+        raise RuntimeError(why)
     pr.earlier = carried
     pr.facts = gather_facts(pr, merge_base) + earlier_report.filed(pr)
     pr.log(f"{len(pr.files)} files to review, cap {pr.cap:.2f} dollars; first message {len(first_message(pr))} characters")
@@ -997,6 +1005,8 @@ def check(sandbox=True) -> list[str]:
     if os.environ.get("CREW_RUNTIME") == "managed" and not installed("rg"):
         problems.append("ripgrep is not installed, and on Managed Agents the crew's Grep and Glob tools run it:"
                         " sudo apt-get install ripgrep (or brew install ripgrep)")
+    if why := scripts_cannot_run():
+        problems.append(why)
     places = [os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "", *map(str, PLAYWRIGHT)]
     if not any(Path(d).is_dir() and any(Path(d).glob("chromium*")) for d in places if d):
         problems.append("Chromium for Playwright is missing, so the demo's page tests would be skipped and prove"
