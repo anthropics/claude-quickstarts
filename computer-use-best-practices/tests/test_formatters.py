@@ -64,6 +64,26 @@ def test_interval_kept_count_cycles():
     assert seen == [1, 2, 3, 3, 4, 5, 6, 3, 4, 5, 6]
 
 
+def test_interval_matches_fresh_history_when_appending_in_place():
+    prune = StripImagesAtIntervals(min_images=3, interval=4)
+    history: list[MessageParam] = []
+    for message in _msgs(12):
+        history.append(message)
+        prune(history)
+        fresh = _msgs(len(history))
+        StripImagesAtIntervals(min_images=3, interval=4)(fresh)
+        assert history == fresh
+
+
+def test_repeating_a_prune_without_new_images_keeps_the_same_prefix():
+    prune = StripImagesAtIntervals(min_images=3, interval=4)
+    history = _msgs(6)
+    prune(history)
+    snapshot = copy.deepcopy(history)
+    prune(history)
+    assert history == snapshot
+
+
 def test_interval_prefix_stable_within_window():
     """Within one interval window, growing the history by one image must not
     change which earlier images were replaced; that is what keeps the prompt

@@ -20,10 +20,10 @@ from anthropic.types import MessageParam, TextBlockParam
 _PLACEHOLDER: TextBlockParam = {"type": "text", "text": "[Image Omitted]"}
 
 
-def _image_slots(messages: list[MessageParam]) -> list[tuple[list[Any], int]]:
-    """Return (container, index) for every image block inside tool_result content,
-    in document order, so callers can replace them in place."""
+def _image_history(messages: list[MessageParam]) -> tuple[list[tuple[list[Any], int]], bool]:
+    """Return live image slots in document order and whether pruning has already occurred."""
     slots: list[tuple[list[Any], int]] = []
+    has_omissions = False
     for msg in messages:
         content = msg["content"]
         if not isinstance(content, list):
@@ -37,7 +37,13 @@ def _image_slots(messages: list[MessageParam]) -> list[tuple[list[Any], int]]:
             for i, sub in enumerate(inner):
                 if isinstance(sub, dict) and sub.get("type") == "image":
                     slots.append((inner, i))
-    return slots
+                elif sub == _PLACEHOLDER:
+                    has_omissions = True
+    return slots, has_omissions
+
+
+def _image_slots(messages: list[MessageParam]) -> list[tuple[list[Any], int]]:
+    return _image_history(messages)[0]
 
 
 class StripOldestImages:
@@ -55,7 +61,7 @@ class StripOldestImages:
 class StripImagesAtIntervals:
     """Cache-friendly image bounding.
 
-    Keeps ``(total % interval) + min_images`` images. As new
+    After a prune, count new images relative to the retained minimum. As new
     screenshots arrive the kept-count steps 3, 4, …, 3+interval-1, 3, 4, … so
     the set of *removed* images (and therefore the serialized request prefix)
     only changes once every `interval` turns.
@@ -68,13 +74,14 @@ class StripImagesAtIntervals:
         self._offset = 0
 
     def __call__(self, messages: list[MessageParam]) -> None:
-        slots = _image_slots(messages)
+        slots, has_omissions = _image_history(messages)
         total = len(slots)
-        self._offset = max(0, min(self._offset, total))
+        self._offset = min(self._offset, total) if has_omissions else 0
         keep = ((total - self._offset) % self.interval) + self.min_images
         if total > keep:
             for container, i in slots[: total - keep]:
                 container[i] = dict(_PLACEHOLDER)
+            self._offset = self.min_images
         if self.max_message_mb is None:
             return
         mb = len(json.dumps(messages, default=str)) / 1_000_000
