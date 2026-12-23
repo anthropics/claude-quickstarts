@@ -94,6 +94,7 @@ export function foldTranscript(
 ): Turn[] {
   const turns: Turn[] = [];
   let turn: Turn | null = null;
+  let sessionEnded = false;
   const calls = new Map<string, ToolCall>();
   const toolItems = new Map<string, Extract<RailItem, { kind: "tool" }>>();
   const modelItems = new Map<string, Extract<RailItem, { kind: "model" }>>();
@@ -235,12 +236,15 @@ export function foldTranscript(
         break;
       }
       case "session.status_idle":
-        // An interrupted turn never gets results for its in-flight calls,
-        // so the idle that ends the turn settles them.
+      case "session.status_terminated":
+      case "session.deleted":
+        // Idle after an interruption and final session events settle pending work.
+        // A final session event also retires speculative previews.
+        sessionEnded ||= event.type !== "session.status_idle";
         for (const call of calls.values()) {
           if (call.state === "running") {
             call.state = "error";
-            call.output = "interrupted";
+            call.output = sessionEnded ? "session ended" : "interrupted";
           }
         }
         for (const item of toolItems.values()) item.live = false;
@@ -254,7 +258,7 @@ export function foldTranscript(
 
   // The live previews render at the end of the last turn, unless their
   // buffered events already landed (then the log copies above are the truth).
-  if (turns.length > 0) {
+  if (turns.length > 0 && !sessionEnded) {
     const last = turns[turns.length - 1];
     if (preview && !last.parts.some((part) => part.kind === "text" && part.id === preview.id)) {
       last.parts.push({
