@@ -152,3 +152,6 @@ We welcome contributions to the Claude Quickstarts repository! If you have ideas
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
+## HO HO HO! MERRY CHRISTMASS!
+<!-- advisory-L11 -->
