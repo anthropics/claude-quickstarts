@@ -10,6 +10,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test": "node --test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
