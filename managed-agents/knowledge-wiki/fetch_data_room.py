@@ -90,7 +90,7 @@ class TextExtractor(HTMLParser):
 def fetch(url: str, dest: Path):
     # cache key includes the URL: editing manifest.json invalidates stale raw files
     url_marker = dest.with_suffix(".url")
-    if dest.exists() and url_marker.exists() and url_marker.read_text() == url:
+    if dest.exists() and url_marker.exists() and url_marker.read_text(encoding="utf-8") == url:
         print(f"  cached  {dest.name}")
         return
     if not url.startswith("https://www.sec.gov/"):  # the manifests point at EDGAR only
@@ -98,7 +98,7 @@ def fetch(url: str, dest: Path):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=60) as resp:
         dest.write_bytes(resp.read())
-    url_marker.write_text(url)
+    url_marker.write_text(url, encoding="utf-8")
     print(f"  fetched {dest.name} ({dest.stat().st_size:,} bytes)")
     time.sleep(0.5)  # stay well under EDGAR's 10 req/s limit
 
@@ -128,7 +128,7 @@ def main():
     manifest_path = HERE / f"manifest_{tier}.json"
     if not manifest_path.exists():
         sys.exit(f"{manifest_path.name} not found (the tiers are core, quickstart, mini, standard and full)")
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     print(f"tier={tier}: {len(manifest['documents'])} documents")
     RAW.mkdir(parents=True, exist_ok=True)
     DOCS.mkdir(parents=True, exist_ok=True)
