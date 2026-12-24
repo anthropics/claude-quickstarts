@@ -157,7 +157,7 @@ def main():
             "documents": subset,
         }
         out = HERE / f"manifest_{tier_name}.json"
-        out.write_text(json.dumps(manifest, indent=1))
+        out.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         total = sum(e["bytes"] for e in subset)
         print(f"{tier_name:9} {len(subset):3} docs  {total / 1e6:6.1f} MB raw html")
 

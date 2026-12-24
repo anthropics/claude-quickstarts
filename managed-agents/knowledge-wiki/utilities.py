@@ -2081,7 +2081,7 @@ def normalize_any(path, client=None, model=None):
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix in (".txt", ".md"):
-        return path.read_text(errors="replace")
+        return path.read_text(encoding="utf-8", errors="replace")
     if suffix == ".docx":
         return normalize_docx(path)  # python-docx: paragraphs + tables
     if suffix == ".pdf":
@@ -2130,7 +2130,7 @@ def batch_documents(doc_files, batch_chars=120_000):
     "part n of N", one part per batch. Returns a list of batches, each a list of (file name, text)."""
     batches, current, size = [], [], 0
     for f in doc_files:
-        text = Path(f).read_text()
+        text = Path(f).read_text(encoding="utf-8")
         if len(text) > batch_chars:
             first = text.split("\n", 1)[0]
             if first.startswith("[SOURCE:") and first.endswith("]"):
@@ -2532,7 +2532,7 @@ def export_report(export_dir):
     lines in each of its sections. Returns the lint findings."""
     export_dir = Path(export_dir)
     exported = {
-        p.relative_to(export_dir).as_posix(): p.read_text()
+        p.relative_to(export_dir).as_posix(): p.read_text(encoding="utf-8")
         for p in export_dir.rglob("*")
         if p.is_file()
     }
@@ -2665,7 +2665,7 @@ def make_raw_store(client, doc_files, created, max_chars=85_000):
     )
     created.add("stores", store.id)
     for f in doc_files:
-        text = Path(f).read_text()
+        text = Path(f).read_text(encoding="utf-8")
         if len(text) <= max_chars:
             client.beta.memory_stores.memories.create(
                 store.id, path=f"/{Path(f).stem}.txt", content=text
@@ -2938,11 +2938,12 @@ def add_example_documents(docs):
     vendor CSV as it is. Both are marked synthetic in their own text."""
     docs = Path(docs)
     note = Path("example_data/analyst_note.docx")  # written by make_analyst_docx.py
-    note_md = normalize_docx(note) if note.exists() else Path("example_data/analyst_note_synthetic.md").read_text()
+    synthetic = Path("example_data/analyst_note_synthetic.md")
+    note_md = normalize_docx(note) if note.exists() else synthetic.read_text(encoding="utf-8")
     header = "[SOURCE: synthetic demo document (marked) | analyst flash note | as-of: 2024-05-14]"
-    (docs / "analyst_note.txt").write_text(header + "\n\n" + note_md)
+    (docs / "analyst_note.txt").write_text(header + "\n\n" + note_md, encoding="utf-8")
     csv = Path("example_data/data_provider_extract.csv")
-    (docs / "data_provider_extract.csv.txt").write_text(csv.read_text())
+    (docs / "data_provider_extract.csv.txt").write_text(csv.read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def check_build(p, agents, batches, records, run_name=None, phases=None, wave_size=None):
