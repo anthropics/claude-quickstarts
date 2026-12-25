@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx2 as httpx
 import pytest
 from anthropic.types import TextBlockParam
 from streamlit.testing.v1 import AppTest
@@ -8,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 from computer_use_demo.streamlit import (
     INTERRUPT_TEXT,
     Sender,
+    _render_api_response,
     maybe_add_interruption_blocks,
 )
 
@@ -98,3 +100,32 @@ def test_interruption_blocks_keep_toolset_name():
     assert "toolset_name" not in plain
     assert text == {"type": "text", "text": INTERRUPT_TEXT}
     assert set(state.tools) == {"toolu_1", "toolu_2"}
+
+
+@pytest.mark.parametrize(
+    ("header", "credential"),
+    [
+        ("Authorization", "Bearer sk-ant-0000000000000"),
+        ("X-Api-Key", "sk-ant-0000000000000"),
+        ("X-Amz-Security-Token", "aws-session-token"),
+        ("Proxy-Authorization", "Bearer gateway-token"),
+        ("Api-Key", "gateway-api-key"),
+        ("Cookie", "session=gateway-session"),
+    ],
+)
+def test_http_exchange_log_hides_credentials(header: str, credential: str):
+    """People paste and screenshot this log when they debug, so it must not
+    show the key or token the request was sent with."""
+    request = httpx.Request(
+        "POST",
+        "https://api.anthropic.com/v1/messages",
+        headers={header: credential, "anthropic-beta": "computer-use-2025-11-24"},
+        json={"model": "claude-opus-4-8"},
+    )
+    with mock.patch("computer_use_demo.streamlit.st") as st:
+        _render_api_response(request, None, "response_id", mock.MagicMock())
+
+    rendered = str(st.mock_calls)
+    assert credential not in rendered
+    assert f"`{header.lower()}: [REDACTED]`" in rendered
+    assert "`anthropic-beta: computer-use-2025-11-24`" in rendered

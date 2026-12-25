@@ -172,6 +172,15 @@ STREAMLIT_STYLE = """
 WARNING_TEXT = "⚠️ Security Alert: Never provide access to sensitive accounts or data, as malicious web content can hijack Claude's behavior"
 INTERRUPT_TEXT = "(user stopped or interrupted and wrote the following)"
 INTERRUPT_TOOL_ERROR = "human stopped or interrupted tool execution"
+# The request headers the SDK masks in its own debug log
+CREDENTIAL_HEADERS = {
+    "api-key",
+    "authorization",
+    "cookie",
+    "proxy-authorization",
+    "x-amz-security-token",
+    "x-api-key",
+}
 
 
 class Sender(StrEnum):
@@ -592,9 +601,11 @@ def _render_api_response(
     with tab:
         with st.expander(f"Request/Response ({response_id})"):
             newline = "\n\n"
-            st.markdown(
-                f"`{request.method} {request.url}`{newline}{newline.join(f'`{k}: {v}`' for k, v in request.headers.items())}"
+            request_headers = newline.join(
+                f"`{k}: {'[REDACTED]' if k in CREDENTIAL_HEADERS else v}`"
+                for k, v in request.headers.items()
             )
+            st.markdown(f"`{request.method} {request.url}`{newline}{request_headers}")
             st.json(request.read().decode())
             st.markdown("---")
             if isinstance(response, httpx.Response):
