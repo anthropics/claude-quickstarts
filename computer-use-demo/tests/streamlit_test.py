@@ -1,3 +1,5 @@
+import stat
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -9,6 +11,7 @@ from computer_use_demo.streamlit import (
     INTERRUPT_TEXT,
     Sender,
     maybe_add_interruption_blocks,
+    save_to_storage,
 )
 
 
@@ -30,6 +33,48 @@ def test_streamlit(streamlit_app: AppTest):
             }
         ]
         assert not streamlit_app.exception
+
+
+@pytest.mark.parametrize("old_key", [None, "sk-ant-old"])
+def test_key_file_is_private_before_the_key_is_in_it(
+    tmp_path: Path, old_key: str | None
+):
+    """A process stopped between the write and the chmod would leave the key
+    readable by the other users of the machine."""
+    key_file = tmp_path / "api_key"
+    if old_key:
+        key_file.write_text(old_key)
+        key_file.chmod(0o644)
+    chmod = Path.chmod
+    contents_at_chmod = []
+
+    def spy(path: Path, mode: int) -> None:
+        contents_at_chmod.append(path.read_text())
+        chmod(path, mode)
+
+    with (
+        mock.patch("computer_use_demo.streamlit.CONFIG_DIR", tmp_path),
+        mock.patch.object(Path, "chmod", spy),
+    ):
+        save_to_storage("api_key", "sk-ant-new")
+
+    assert "sk-ant-new" not in contents_at_chmod
+    assert key_file.read_text() == "sk-ant-new"
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+
+
+def test_key_is_saved_when_chmod_is_refused(tmp_path: Path):
+    """On a shared folder the file can belong to another user: the key is
+    saved all the same, and the error is shown."""
+    with (
+        mock.patch("computer_use_demo.streamlit.CONFIG_DIR", tmp_path),
+        mock.patch.object(Path, "chmod", side_effect=PermissionError("refused")),
+        mock.patch("computer_use_demo.streamlit.st") as st,
+    ):
+        save_to_storage("api_key", "sk-ant-new")
+
+    assert (tmp_path / "api_key").read_text() == "sk-ant-new"
+    st.write.assert_called_once_with("Debug: Error saving api_key: refused")
 
 
 @pytest.mark.parametrize(
