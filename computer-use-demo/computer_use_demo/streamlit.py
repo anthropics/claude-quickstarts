@@ -550,9 +550,12 @@ def save_to_storage(filename: str, data: str) -> None:
     try:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         file_path = CONFIG_DIR / filename
-        file_path.write_text(data)
-        # Ensure only user can read/write the file
-        file_path.chmod(0o600)
+        file_path.touch(mode=0o600)
+        try:
+            # Ensure only user can read/write the file, before the data is in it
+            file_path.chmod(0o600)
+        finally:
+            file_path.write_text(data)
     except Exception as e:
         st.write(f"Debug: Error saving {filename}: {e}")
 
