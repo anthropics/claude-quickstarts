@@ -4,9 +4,11 @@ from abc import ABC, abstractmethod
 from contextlib import AsyncExitStack
 from typing import Any
 
+import httpx2
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
+from pydantic import ValidationError
 
 from ..tools.mcp_tool import MCPTool
 
@@ -114,6 +116,22 @@ def create_mcp_connection(config: dict[str, Any]) -> MCPConnection:
         raise ValueError(f"Unsupported connection type: {conn_type}")
 
 
+def _describe_error(error: Exception) -> str:
+    """Say why a server could not be set up, without showing credentials.
+
+    HTTP and validation errors repeat the value they reject (URL, header,
+    env entry), which can hold an API key.
+    """
+    if isinstance(error, httpx2.HTTPStatusError):
+        response = error.response
+        return f"HTTP {response.status_code} {response.reason_phrase}"
+    if isinstance(error, (httpx2.InvalidURL, httpx2.LocalProtocolError)):
+        return f"{type(error).__name__}, check the url and headers"
+    if isinstance(error, ValidationError):
+        return str(error.errors(include_url=False, include_input=False))
+    return str(error) or type(error).__name__
+
+
 async def setup_mcp_connections(
     mcp_servers: list[dict[str, Any]] | None,
     stack: AsyncExitStack,
@@ -124,7 +142,7 @@ async def setup_mcp_connections(
 
     mcp_tools = []
 
-    for config in mcp_servers:
+    for position, config in enumerate(mcp_servers, start=1):
         try:
             connection = create_mcp_connection(config)
             await stack.enter_async_context(connection)
@@ -142,7 +160,10 @@ async def setup_mcp_connections(
                 )
 
         except Exception as e:
-            print(f"Error setting up MCP server {config}: {e}")
+            print(
+                f"Error setting up MCP server {position} of "
+                f"{len(mcp_servers)}: {_describe_error(e)}"
+            )
 
     print(
         f"Loaded {len(mcp_tools)} MCP tools from {len(mcp_servers)} servers."
