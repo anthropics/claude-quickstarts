@@ -16,8 +16,9 @@ export function consoleTraceUrl(sessionId: string): string {
 }
 
 export function formatDuration(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+  const wholeSeconds = Math.floor(seconds);
+  const minutes = Math.floor(wholeSeconds / 60);
+  return minutes > 0 ? `${minutes}m ${wholeSeconds - minutes * 60}s` : `${wholeSeconds}s`;
 }
 
 // The web fallback the page parses back into a card. The stats are
