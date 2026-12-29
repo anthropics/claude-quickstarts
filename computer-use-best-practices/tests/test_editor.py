@@ -45,6 +45,28 @@ def test_str_replace_unique(tool: EditorTool) -> None:
     assert "baz bar" in out.output
 
 
+@pytest.mark.parametrize(
+    ("original", "line", "text", "expected"),
+    [
+        ("value = 1", 1, "print(value)", "value = 1\nprint(value)\n"),
+        ("a\nb", 99, "c\nd\n", "a\nb\nc\nd\n"),
+        ("a\n", 1, "b", "a\nb\n"),
+        ("b", 0, "a", "a\nb"),
+        ("a\nc", 1, "b", "a\nb\nc"),
+        ("", 0, "a", "a\n"),
+        ("a", 1, "", "a"),
+    ],
+)
+def test_insert_line_boundaries(
+    tool: EditorTool, tmp_path: Path, original: str, line: int, text: str, expected: str
+) -> None:
+    path = tmp_path / "example.txt"
+    path.write_text(original, encoding="utf-8")
+    result = tool.execute(command="insert", path=path.name, insert_line=line, new_str=text)
+    assert not result.is_error
+    assert path.read_text(encoding="utf-8") == expected
+
+
 def test_insert(tool: EditorTool) -> None:
     tool.execute(command="create", path="a.txt", file_text="a\nc\n")
     tool.execute(command="insert", path="a.txt", insert_line=1, new_str="b")
