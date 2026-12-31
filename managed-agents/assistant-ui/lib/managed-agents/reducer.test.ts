@@ -261,6 +261,39 @@ describe("reducer: the golden turn", () => {
     assert.equal(state.messages.length, 1, "delivered message must stay");
   });
 
+  it("keeps a delivered message when the user retries before any assistant reply", () => {
+    const message = (id: string, text: string) =>
+      T({ type: "user.message", id, content: [{ type: "text", text }], processed_at: "2026-07-23T10:00:00Z" });
+    const first = message("sevt_first", "Compare");
+    const idle = T({ type: "session.status_idle", id: "idle", stop_reason: { type: "retries_exhausted" } });
+    const second = message("sevt_second", "Compare both");
+    const delivered = project([message("optimistic-1", "Compare"), first, idle]);
+    const retry = applyEvent(delivered, message("optimistic-2", "Compare both"));
+
+    // A second persisted event can also arrive without a local send.
+    assert.deepEqual(applyEvent(delivered, second).messages.map((m) => m.id), ["optimistic-1", "sevt_second"]);
+
+    // A failed POST can only roll back the new message.
+    assert.deepEqual(evictOptimisticMessage(retry, "optimistic-2").messages, delivered.messages);
+
+    // If it succeeds, live content must match a replay of the two distinct sends.
+    const live = applyEvent(retry, second);
+    const replay = project([first, idle, second]);
+    assert.deepEqual(live.messages.map((m) => m.id), ["optimistic-1", "optimistic-2"]);
+    assert.deepEqual(live.messages.map((m) => m.content), replay.messages.map((m) => m.content));
+  });
+
+  it("does not mistake another local send for a server echo", () => {
+    const content = [{ type: "text", text: "Again" }];
+    const state = project([
+      T({ type: "user.message", id: "optimistic-1", content }),
+      T({ type: "user.message", id: "optimistic-2", content }),
+    ]);
+    assert.deepEqual(state.messages.map((m) => m.id), ["optimistic-1", "optimistic-2"]);
+    assert.equal(state.echoedOptimistic.size, 0);
+    assert.deepEqual(evictOptimisticMessage(state, "optimistic-2").messages.map((m) => m.id), ["optimistic-1"]);
+  });
+
   // Regression: a message sent before history finished loading had its
   // bubble overwritten by the first replayed (older) user.message.
   it("does not reconcile an optimistic bubble against older replayed history", () => {
