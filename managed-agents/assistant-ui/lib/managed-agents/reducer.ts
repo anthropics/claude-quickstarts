@@ -376,6 +376,9 @@ function applyEventInner(state: Projection, event: StreamEvent): Projection {
         !!last &&
         last.role === "user" &&
         last.id.startsWith("optimistic-") &&
+        // A delivered bubble keeps its local id, but can only be echoed once.
+        !echoedOptimistic.has(last.id) &&
+        !event.id.startsWith("optimistic-") &&
         sameOpening(last.content, bubble.content);
       if (isEcho) {
         messages[messages.length - 1] = { ...bubble, id: last.id };
