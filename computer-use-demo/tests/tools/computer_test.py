@@ -51,6 +51,20 @@ async def test_computer_tool_type(computer_tool):
 
 
 @pytest.mark.asyncio
+async def test_type_accented_text_uses_utf8_locale(computer_tool) -> None:
+    with (
+        patch.object(computer_tool, "shell", new_callable=AsyncMock) as mock_shell,
+        patch.object(computer_tool, "screenshot", new_callable=AsyncMock),
+    ):
+        mock_shell.return_value = ToolResult()
+        await computer_tool(action="type", text="Grêmio")
+        mock_shell.assert_awaited_once_with(
+            f"LC_ALL=C.UTF-8 {computer_tool.xdotool} type --delay 12 -- 'Grêmio'",
+            take_screenshot=False,
+        )
+
+
+@pytest.mark.asyncio
 async def test_computer_tool_screenshot(computer_tool):
     with patch.object(
         computer_tool, "screenshot", new_callable=AsyncMock

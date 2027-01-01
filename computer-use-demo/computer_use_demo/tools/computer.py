@@ -170,6 +170,7 @@ class BaseComputerTool:
                 results: list[ToolResult] = []
                 for chunk in chunks(text, TYPING_GROUP_SIZE):
                     command_parts = [
+                        "LC_ALL=C.UTF-8",
                         self.xdotool,
                         f"type --delay {TYPING_DELAY_MS} -- {shlex.quote(chunk)}",
                     ]
